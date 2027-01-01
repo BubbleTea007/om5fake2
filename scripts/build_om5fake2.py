@@ -751,9 +751,12 @@ def main():
         ),
     )
     parser.add_argument(
-        "--ver",
-        default="1100",
-        help="4-digit hex version code for 0x0100 header and filename (default: 1100, preserves stock v1.1).",
+        "--file-ver",
+        default="9999",
+        help=(
+            "4-digit hex string used ONLY in the output filename (default: 9999, e.g. E1449999.BIN / E1489999.BIN). "
+            "Internal 0x0100 block version is ALWAYS locked to stock v1.1 (0x1100)."
+        ),
     )
     mode_grp = parser.add_mutually_exclusive_group()
     mode_grp.add_argument("--only-0100", action="store_true", help="Pack only 0x0100.")
@@ -778,11 +781,15 @@ def main():
         sys.exit(f"ERROR: Missing stock E144 firmware: {e144_path}")
 
     target_model = bytes.fromhex(args.model)
-    target_ver = int(args.ver, 16)
-    if not (0 <= target_ver <= 0xFFFF):
-        sys.exit(f"ERROR: Invalid --ver {args.ver!r}")
+    file_ver_str = args.file_ver.upper()
+    if len(file_ver_str) != 4:
+        sys.exit(f"ERROR: Invalid --file-ver {args.file_ver!r} (expected exactly 4 hex digits)")
+    try:
+        int(file_ver_str, 16)
+    except ValueError:
+        sys.exit(f"ERROR: Invalid --file-ver {args.file_ver!r} (expected 4 hex digits)")
     prefix = "E148" if args.model == "1480" else "E144"
-    out_bin_name = f"{prefix}{target_ver:04X}.BIN"
+    out_bin_name = f"{prefix}{file_ver_str}.BIN"
     if args.only_0100:
         blocks_mode = "only-0100"
     elif args.only_0106:
@@ -805,6 +812,8 @@ def main():
     e148_blocks = {b["flags"]: b for b in parse_bin_blocks(e148_raw)}
     e144_blocks = {b["flags"]: b for b in parse_bin_blocks(e144_raw)}
     assert set(e148_blocks) == {0x0100, 0x0101, 0x0106, 0x010E, 0x0102}
+    stock_0100_ver = e148_blocks[0x0100]["ver"]
+    assert stock_0100_ver == 0x1100, f"Unexpected stock E148 0x0100 version: 0x{stock_0100_ver:04x} (expected 0x1100)"
 
     print("[2/5] Patching E148 0x0100 (37 sites: acc + sound/guard + Wi-Fi/BT + PER_IOEXP)...")
     main_dec, main_patches = patch_e148_main(e148_blocks[0x0100]["body"])
@@ -844,15 +853,14 @@ def main():
 
     if args.only_0100:
         out_specs = [
-            ("00_0100_main.decoded.bin", 0x0100, target_ver, e148_blocks[0x0100]["load"], main_dec),
+            ("00_0100_main.decoded.bin", 0x0100, stock_0100_ver, e148_blocks[0x0100]["load"], main_dec),
         ]
         omitted_blocks = ["0x0101 (untouched)", "0x0106 (untouched)", "0x0102 (untouched)", "0x010e (keep stock E144)"]
     elif args.only_0106:
         print(
             "NOTE: --only-0106 omits 0x0100. Under Bootloader flashing (DCOLYMP/E1449999.BIN, model=1440), "
-            "the Bootloader compares trailer checksums and does not check ver; under MENU -> Firmware (OL_SALES/), "
-            "the updater may skip it unless 0x0100 is included with an incremented version "
-            "(--only-0100-0106 --model 1480 --ver <higher>)."
+            "the Bootloader compares trailer checksums and does not check ver; under MENU -> Firmware (OL_SALES/E1489999.BIN), "
+            "the updater may skip it unless 0x0100 is included (--only-0100-0106 --model 1480; internal 0x0100 ver stays 0x1100)."
         )
         out_specs = [
             ("02_0106_data.decoded.bin", 0x0106, e148_blocks[0x0106]["ver"], e148_blocks[0x0106]["load"], data_dec),
@@ -860,20 +868,24 @@ def main():
         omitted_blocks = ["0x0100 (untouched)", "0x0101 (untouched)", "0x0102 (untouched)", "0x010e (keep stock E144)"]
     elif args.only_0100_0106:
         out_specs = [
-            ("00_0100_main.decoded.bin", 0x0100, target_ver, e148_blocks[0x0100]["load"], main_dec),
+            ("00_0100_main.decoded.bin", 0x0100, stock_0100_ver, e148_blocks[0x0100]["load"], main_dec),
             ("02_0106_data.decoded.bin", 0x0106, e148_blocks[0x0106]["ver"], e148_blocks[0x0106]["load"], data_dec),
         ]
         omitted_blocks = ["0x0101 (untouched)", "0x0102 (untouched)", "0x010e (keep stock E144)"]
     else:
         out_specs = [
-            ("00_0100_main.decoded.bin", 0x0100, target_ver, e148_blocks[0x0100]["load"], main_dec),
+            ("00_0100_main.decoded.bin", 0x0100, stock_0100_ver, e148_blocks[0x0100]["load"], main_dec),
             ("01_0101_res.decoded.bin",  0x0101, e148_blocks[0x0101]["ver"], e148_blocks[0x0101]["load"], res_dec),
             ("02_0106_data.decoded.bin", 0x0106, e148_blocks[0x0106]["ver"], e148_blocks[0x0106]["load"], data_dec),
             ("04_0102_pics.decoded.bin", 0x0102, e148_blocks[0x0102]["ver"], e148_blocks[0x0102]["load"], pics_dec),
         ]
         omitted_blocks = ["0x010e (keep stock E144)"]
 
-    print(f"[5/5] Packing {out_bin_name} (model=0x{args.model}, ver=0x{target_ver:04x}, mode={blocks_mode}, diag={args.diag})...")
+    print(
+        f"[5/5] Packing {out_bin_name} "
+        f"(model=0x{args.model}, internal_0100_ver=0x{stock_0100_ver:04x}, file_ver={file_ver_str}, "
+        f"mode={blocks_mode}, diag={args.diag})..."
+    )
     container = bytearray()
     packed_meta = []
     for fname, flags, blk_ver, load, body in out_specs:
@@ -907,7 +919,8 @@ def main():
         "output_size": len(container),
         "output_sha256": out_sha,
         "target_model": f"0x{args.model}",
-        "target_version": f"0x{target_ver:04x}",
+        "internal_0100_version": f"0x{stock_0100_ver:04x}",
+        "filename_version": file_ver_str,
         "blocks_mode": blocks_mode,
         "diag_enabled": args.diag,
         "omitted_blocks": omitted_blocks,

@@ -157,6 +157,11 @@ def main():
 
     by_flag = {blk["flags"]: blk for blk in blocks}
     if 0x0100 in by_flag:
+        ver_0100 = by_flag[0x0100]["ver"]
+        assert ver_0100 == 0x1100, (
+            f"0x0100 internal version mismatch: expected 0x1100 (stock v1.1), got 0x{ver_0100:04x}"
+        )
+        print(f"  [PASS] 0x0100 internal version preserved: 0x{ver_0100:04x} (v1.1)")
         verify_0100(by_flag[0x0100]["body"])
     if 0x0106 in by_flag:
         unsquashfs = b.find_tool("unsquashfs", args.unsquashfs)

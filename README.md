@@ -60,13 +60,15 @@
 
 ## 快速开始
 
-### 1. 构建纯净正式版固件（默认无诊断日志，保留原厂 `1.1` 版本号）
+### 1. 构建纯净正式版固件（默认无诊断日志，内部版本锁定原厂 `0x1100` / `1.1`）
 
-- **完整 4 块构建（推荐，默认 `--model 1440 --ver 1100`）**：生成 `build/E1441100.BIN`，省略 `0x010e`，机身菜单与 EXIF 保持干净的原厂 `Version 1.1`：
+为了确保机身菜单与照片 EXIF 始终反映真实基底固件版本（`Version 1.1`），构建脚本将 **`0x0100` 内部 `ver` 字段永久锁定为原厂 `0x1100`**，以后的修补与更新均不改动该字段；仅输出文件名使用 `--file-ver`（默认 `9999`，即 `E1449999.BIN` / `E1489999.BIN`）以触发刷机。
+
+- **完整 4 块构建（推荐，默认 `--model 1440 --file-ver 9999`）**：生成 `build/E1449999.BIN`（内部 `0x0100 ver=0x1100`，省略 `0x010e`）：
   ```bash
   python3 scripts/build_om5fake2.py
   ```
-- **仅更新 `0x0100` + `0x0106`（走 Bootloader `DCOLYMP` 时仍无需递增版本号）**：
+- **仅更新 `0x0100` + `0x0106`**：生成 `build/E1449999.BIN`（内部 `0x0100 ver` 仍为 `0x1100`）：
   ```bash
   python3 scripts/build_om5fake2.py --only-0100-0106
   ```
@@ -79,7 +81,7 @@
 ### 2. 离线容器与补丁校验
 
 ```bash
-python3 scripts/verify_container.py build/E1441100.BIN --expect-clean
+python3 scripts/verify_container.py build/E1449999.BIN --expect-clean
 ```
 
 会逐项校验容器结构、头尾一致、32 位校验和、保护区无重叠、`0x010e` 已省略、37 处 MN10300 补丁字节、`0x0106` SquashFS 头部与 203 个设备节点、4 个无线固件 SHA-256、2 个符号链接、`blebridge @ 0xa870` 补丁以及 `/etc/init.d/wifi` 语法。
@@ -104,14 +106,14 @@ node scripts/verify_emu.mjs \
 
 机内 `0x40000000` 处的 Bootloader 始终保持为未修改的 `E144` 原厂版本：它固定扫描 **`DCOLYMP/E144????.BIN`**，强制校验 **`model == 0x1440`**，但**不检查块头 `+16` 的版本号字段**（只对比块尾校验和与现有 Flash 内容，不同即刷写）。因此首次刷入、后续增量更新、以及回退原厂都可以统一走这条通道，**不需要递增小版本号**，机身也保持干净的 `Version 1.1`（更利于兼容 `omkit` `om5m2/fw1100`）。
 
-1. 将生成的 `build/E1441100.BIN` 写入 SD 卡的 `DCOLYMP/E1449999.BIN`（macOS 建议用 `cat` 重定向写入并清理 `._*` 扩展属性；Linux 可直接 `cp` 并执行 `sync`）：
+1. 将生成的 `build/E1449999.BIN` 写入 SD 卡的 `DCOLYMP/E1449999.BIN`（macOS 建议用 `cat` 重定向写入并清理 `._*` 扩展属性；Linux 可直接 `cp` 并执行 `sync`）：
    ```bash
    mkdir -p "/Volumes/SDCARD/DCOLYMP"
-   cat build/E1441100.BIN > "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
+   cat build/E1449999.BIN > "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    rm -f "/Volumes/SDCARD/DCOLYMP/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
    sync
    xattr -l "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"   # macOS 上应为空
-   shasum -a 256 build/E1441100.BIN "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
+   shasum -a 256 build/E1449999.BIN "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    diskutil eject "/Volumes/SDCARD"
    ```
 2. **开始刷机**：关机状态下按住 **`OK`** 键并拨至 **ON** 开机。屏幕保持黑屏，前置指示灯先常亮（正在擦写），完成后转为持续闪烁——擦写期间**切勿断电、拔电池或拔卡**。完成后正常关机再开机即可。
@@ -123,11 +125,11 @@ node scripts/verify_emu.mjs \
 
 ### 备选方式：机内菜单升级（`MENU → 扳手（设置）→ 固件`，`OL_SALES/`）
 
-菜单升级由当前运行的主固件 `0x0100`（`FIRMUP_SRV`）执行，要求 `model` 与当前运行固件一致（原厂 `E144` 上为 `1440`，已刷入 `E148` 后为 `1480`），且文件名与版本号高于机内当前版本至少 `0.1`。例如在已刷入 `E148 1.1` 的机身上通过菜单更新：
+菜单升级由当前运行的主固件 `0x0100`（`FIRMUP_SRV`）执行，要求 `model` 与当前运行固件一致（原厂 `E144` 上为 `1440`，已刷入 `E148` 后为 `1480`），且**文件名**版本高于机内当前版本至少 `0.1`。使用默认的 `--file-ver 9999` 生成 `E1489999.BIN` 即可触发菜单刷写，而内部 `0x0100` `ver` 始终保持 `0x1100`（`Version 1.1`），即使机身之前刷过更高的自定义版本号也会干净地恢复为 `1.1`：
 
 ```bash
-python3 scripts/build_om5fake2.py --model 1480 --ver 1400 --only-0100-0106
-# 放入 SD 卡的 OL_SALES/E1481400.BIN，通过 MENU → 扳手（设置）→ 固件 执行
+python3 scripts/build_om5fake2.py --model 1480 --only-0100-0106
+# 将 build/E1489999.BIN 复制到 SD 卡的 OL_SALES/E1489999.BIN，通过 MENU → 扳手（设置）→ 固件 执行
 ```
 
 ## 文档导航

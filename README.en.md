@@ -60,13 +60,15 @@ The build script strictly verifies the SHA-256 checksum of each input file:
 
 ## Quick Start
 
-### 1. Build a Clean Release Image (no diagnostic logging by default, preserves stock `1.1`)
+### 1. Build a Clean Release Image (no diagnostic logging; internal version locked to stock `0x1100` / `1.1`)
 
-- **Full 4-block build (recommended; defaults to `--model 1440 --ver 1100`)**: outputs `build/E1441100.BIN`, omits `0x010e`, and keeps clean stock `Version 1.1` in the camera menu and EXIF:
+To ensure the camera menu and photo EXIF always report the true base firmware version (`Version 1.1`), the build script **permanently locks the internal `0x0100` `ver` field to stock `0x1100`** across all builds and future fixes. Only the output filename uses `--file-ver` (default `9999`, i.e., `E1449999.BIN` / `E1489999.BIN`) to trigger flashing.
+
+- **Full 4-block build (recommended; defaults to `--model 1440 --file-ver 9999`)**: outputs `build/E1449999.BIN` (internal `0x0100 ver=0x1100`, omitting `0x010e`):
   ```bash
   python3 scripts/build_om5fake2.py
   ```
-- **Update only `0x0100` + `0x0106` (no version bump needed with Bootloader `DCOLYMP`)**:
+- **Update only `0x0100` + `0x0106`**: outputs `build/E1449999.BIN` (internal `0x0100 ver` remains `0x1100`):
   ```bash
   python3 scripts/build_om5fake2.py --only-0100-0106
   ```
@@ -79,7 +81,7 @@ Custom paths can also be specified via `--e148`, `--e144`, `--ifx-dir`, and `--o
 ### 2. Offline Container & Patch Verification
 
 ```bash
-python3 scripts/verify_container.py build/E1441100.BIN --expect-clean
+python3 scripts/verify_container.py build/E1449999.BIN --expect-clean
 ```
 
 Checks container framing, head/tail parity, 32-bit additive checksums, zero overlap with protected regions, omission of `0x010e`, all 37 MN10300 patch bytes, `0x0106` SquashFS header and 203 device nodes, SHA-256 checksums for all 4 wireless firmware blobs, both symlinks, the `blebridge @ 0xa870` patch, and `/etc/init.d/wifi` shell syntax.
@@ -104,14 +106,14 @@ Expected output: `Result: 12/12 PASS`.
 
 The Bootloader at `0x40000000` is always the untouched stock `E144` Bootloader: it scans **`DCOLYMP/E144????.BIN`**, requires **`model == 0x1440`**, and **does not check the `+16` version field** (it compares each block's trailer checksum against Flash and writes any changed block). Consequently, first-time installation, incremental updates, and rollback all share the same path **without bumping minor version numbers**, keeping a clean `Version 1.1` (also convenient for `omkit` `om5m2/fw1100`).
 
-1. Copy `build/E1441100.BIN` to `DCOLYMP/E1449999.BIN` on the SD card (on macOS, writing via `cat` redirection and removing `._*` avoids extra metadata; on Linux, use `cp` followed by `sync`):
+1. Copy `build/E1449999.BIN` to `DCOLYMP/E1449999.BIN` on the SD card (on macOS, writing via `cat` redirection and removing `._*` avoids extra metadata; on Linux, use `cp` followed by `sync`):
    ```bash
    mkdir -p "/Volumes/SDCARD/DCOLYMP"
-   cat build/E1441100.BIN > "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
+   cat build/E1449999.BIN > "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    rm -f "/Volumes/SDCARD/DCOLYMP/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
    sync
    xattr -l "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"   # should be empty on macOS
-   shasum -a 256 build/E1441100.BIN "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
+   shasum -a 256 build/E1449999.BIN "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    diskutil eject "/Volumes/SDCARD"
    ```
 2. **Start flashing**: With the camera off, hold **`OK`** and switch power **ON**. The screen stays blank while the front LED lights steadily during erase/write, then blinks continuously once finished—**do not power off or remove the battery or card** while writing. Power off and back on normally afterward.
@@ -123,11 +125,11 @@ Copy the **unmodified** official `OLY_E_144_1200_0000_0000.BIN` directly to **`D
 
 ### Alternative: In-Camera Menu (`MENU → Wrench (Setup) → Firmware`, `OL_SALES/`)
 
-The menu updater is executed by the running `0x0100` firmware (`FIRMUP_SRV`). It requires `model` to match the currently running firmware (`1440` on stock `E144`, `1480` once running `E148`) and a filename/header version at least `0.1` higher than the installed version. For example, to update an already-flashed `E148 1.1` camera via the menu:
+The menu updater is executed by the running `0x0100` firmware (`FIRMUP_SRV`). It requires `model` to match the currently running firmware (`1440` on stock `E144`, `1480` once running `E148`) and a **filename** version at least `0.1` higher than the installed version. Using the default `--file-ver 9999` produces `E1489999.BIN` to trigger the menu updater while keeping internal `0x0100` `ver` locked at `0x1100` (`Version 1.1`), so even a camera previously showing a higher custom version returns cleanly to `1.1`:
 
 ```bash
-python3 scripts/build_om5fake2.py --model 1480 --ver 1400 --only-0100-0106
-# Copy build/E1481400.BIN to OL_SALES/E1481400.BIN and run MENU → Wrench (Setup) → Firmware
+python3 scripts/build_om5fake2.py --model 1480 --only-0100-0106
+# Copy build/E1489999.BIN to OL_SALES/E1489999.BIN and run MENU → Wrench (Setup) → Firmware
 ```
 
 ## Documentation
