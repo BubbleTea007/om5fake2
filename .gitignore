@@ -1,0 +1,21 @@
+# Proprietary firmware & build artifacts (never commit)
+*.BIN
+*.bin
+*.clm_blob
+*.hcd
+build/
+firmware/
+third_party/
+backups/
+
+# OS & editor files
+.DS_Store
+._*
+*.swp
+*.swo
+
+# Python / Node
+__pycache__/
+*.pyc
+node_modules/
+*.log

@@ -1,0 +1,124 @@
+# om5fake2
+
+[中文](README.md) | **English**
+
+Reproducible minimal-diff patching scripts and technical documentation for porting official **OM-5 Mark II (`E148` v1.1)** firmware onto **OM-5 Mark I (`E144`)** hardware.
+
+The `E148` main firmware code, `Linux 5.10.197` kernel, `brcmfmac v5.15.58` driver, and user-space applications are kept intact. Only the verified hardware and companion firmware differences between the two camera bodies are patched:
+
+- **Flash `SOUND.BIN` window alignment** (18 address relocations + `0x0102` trailing-zero trim)
+- **Accelerometer adaptation** (ST `LSM6DSO/DSV 0x70` → `LSM6DS3/L 0x6a`, 4 sites)
+- **Wi-Fi/BT power sequence adaptation** (retains `E148` `SDIF2` clock/reset/pinmux, 6 sites)
+- **IO expander `PER_IOEXP` driver replacement** (TI `TCA6408A 0x40` → ROHM `BU18508 0x1C`, 9 sites)
+- **ARM Linux `0x0106` SquashFS wireless firmware replacement** (Infineon FMAC `v5.15.58` `cyfmac43455-sdio` + stock `E144` NVRAM & `BCM4345C0` `.hcd` + 2 symlinks)
+- **Bluetooth `usr/bin/blebridge` timeout patch** (`oly_ble_mgt_open()` retry limit `1.0 s` → `5.0 s`, 4 bytes)
+
+## Real-Hardware Verification Status
+
+Verified end-to-end on real **OM-5 Mark I (`E144`)** hardware:
+
+| Feature | Status |
+|---|---|
+| Boot / Menus / Shooting / Power switch off | ✅ Working |
+| Accelerometer (`LSM6DS3/L 0x6a`) | ✅ Working |
+| Sound region (`SOUND.BIN @ 0x463c0000`) | ✅ Working |
+| Wi-Fi connection & OI.Share app control | ✅ Working |
+| Bluetooth discovery & pairing | ✅ Working |
+| Disconnect (no hang or abnormal blinking) | ✅ Working |
+
+## ⚠️ Disclaimer & Safety Warnings
+
+1. **This repository contains no official firmware, proprietary binaries, or personal backups.** Obtain the official camera firmware and Infineon open-source companion firmware legally on your own.
+2. **Flashing carries bricking risk.** Always make a full backup of your camera's `BL_NVRAM.BIN` and `SOUND.BIN` beforehand using community Flash dump tools (e.g., `omkit` / `om-c-firmware` tools).
+3. Both the build script and verifier strictly enforce the following safety redlines:
+   - **Never modify or overwrite** `0x40000000..0x40780000` (Bootloader + F1/F2 + NVRAM)
+   - **Never modify or overwrite** `0x463c0000..0x469e0000` (on-camera `SOUND.BIN`)
+   - **Always omit `0x010e`** (preserve stock `E144` contents)
+
+## Environment & Inputs
+
+### 1. Tool Dependencies
+- Python 3.8+ (standard library only, no extra pip packages)
+- `squashfs-tools >= 4.5` (requires `-pseudo-override` and LZO compression; `unsquashfs` and `mksquashfs`, e.g., `brew install squashfs` on macOS)
+- POSIX `sh` (for `sh -n` validation of init scripts)
+- (Optional) Node.js and `om-emu` (for end-to-end emulator regression testing)
+
+### 2. Input Files & SHA-256 Checksums
+
+The build script strictly verifies the SHA-256 checksum of each input file:
+
+| File | Default Path | SHA-256 |
+|---|---|---|
+| Official OM-5 Mk2 firmware v1.1 | `firmware/OLY_E_148_1100_0000_0000.BIN` | `9de5d77e1d290fa2ed4ebc7d75cee0ed490befbc89566722467d1d421d66d637` |
+| Official OM-5 Mk1 firmware v1.2 | `firmware/OLY_E_144_1200_0000_0000.BIN` | `a0c91f3ac7caaf0925b2af609e711183cf3b5982b3333224bcef26c0c5943d11` |
+| Infineon `cyfmac43455-sdio.bin` (`release-v5.15.58-2023_0901`) | `third_party/ifx_v5.15.58_2023_0901/cyfmac43455-sdio.bin` | `d608f866582519c0a28d86db43040f4f1b98dd1d153e72e9752586546b4a36c3` |
+| Infineon `cyfmac43455-sdio.clm_blob` (`release-v5.15.58-2023_0901`) | `third_party/ifx_v5.15.58_2023_0901/cyfmac43455-sdio.clm_blob` | `c45b8bca36686d00e816bb8983fe6b4c054952dfcca117ba3adb6056a7d8b577` |
+
+> - `cyfmac43455-sdio.bin` and `cyfmac43455-sdio.clm_blob`: from the official Infineon Linux FMAC firmware release `release-v5.15.58-2023_0901` (`Infineon/ifx-linux-firmware` repository or Infineon Developer Community Linux Wi-Fi & BT release page).
+> - `OLY_E_148_1100_0000_0000.BIN` and `OLY_E_144_1200_0000_0000.BIN`: obtain legally from the official OM System firmware updater or community firmware archive, and verify the exact SHA-256 values above before building.
+> - `cyfmac43455-sdio.txt` and `BCM4345C0_003.001.025.0144.0266.hcd` are automatically extracted and verified from the provided stock `E144` firmware initrd during build.
+
+## Quick Start
+
+### 1. Build a Clean Release Image (no diagnostic logging by default)
+
+- **First-time flash from stock OM-5 Mk1 (`E144`)** (produces a 4-block image `build/E1441300.BIN`, omitting `0x010e`):
+  ```bash
+  python3 scripts/build_om5fake2.py --model 1440 --ver 1300
+  ```
+- **Incremental update after `E148` is already flashed** (e.g., updating only `0x0100` + `0x0106`):
+  ```bash
+  python3 scripts/build_om5fake2.py --model 1480 --ver 1400 --only-0100-0106
+  ```
+- For further research on the ARM Linux or wireless subsystems, you may append `--diag` (off by default) to write non-blocking diagnostic logs to the SD card:
+  - `C:/ARMS99.TXT`: captures `uname -a`, `lsmod`, firmware directory listings, and `dmesg`
+  - `C:/ARMBOOT.TXT`: captures `ps`, `ifconfig -a`, `hostapd_cli status`, `/tmp/ble.log`, and `syslog`
+
+Custom paths can also be specified via `--e148`, `--e144`, `--ifx-dir`, and `--out-dir`.
+
+### 2. Offline Container & Patch Verification
+
+```bash
+python3 scripts/verify_container.py build/E1441300.BIN --expect-clean
+```
+
+Checks container framing, head/tail parity, 32-bit additive checksums, zero overlap with protected regions, omission of `0x010e`, all 37 MN10300 patch bytes, `0x0106` SquashFS header and 203 device nodes, SHA-256 checksums for all 4 wireless firmware blobs, both symlinks, the `blebridge @ 0xa870` patch, and `/etc/init.d/wifi` shell syntax.
+
+### 3. (Optional) `om-emu` End-to-End Emulator Regression
+
+This step is optional and requires a local checkout of `om-emu` along with a real `0x620000`-byte `E144` `SOUND.BIN` dump. If you do not have either, you can skip this step; `verify_container.py --expect-clean` above performs full offline container, patch, and SquashFS verification.
+
+```bash
+node scripts/verify_emu.mjs \
+  --om-emu /path/to/om-emu \
+  --fw-dir ./firmware \
+  --manifest ./build/build_manifest.json \
+  --sound /path/to/E144_SOUND.BIN
+```
+
+Expected output: `Result: 12/12 PASS`.
+
+## SD Card Deployment & Flashing Notes
+
+1. Copy the generated `.BIN` into `OL_SALES/` on the SD card (on macOS, writing via `cat` redirection and removing `._*` avoids extra metadata; on Linux, use `cp` followed by `sync`):
+   ```bash
+   cat build/E1441300.BIN > "/Volumes/SDCARD/OL_SALES/E1441300.BIN"
+   rm -f "/Volumes/SDCARD/OL_SALES/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
+   sync
+   xattr -l "/Volumes/SDCARD/OL_SALES/E1441300.BIN"   # should be empty on macOS
+   shasum -a 256 build/E1441300.BIN "/Volumes/SDCARD/OL_SALES/E1441300.BIN"
+   diskutil eject "/Volumes/SDCARD"
+   ```
+2. **Update entry point**: If `DCOLYMP/` is present on the SD card, holding `OK` while powering on may not enter firmware update mode. Start the update via **`MENU → Wrench (Setup) → Firmware`**.
+3. **Flashing indicator behavior**: Once flashing begins, the front LED stays solid initially and then blinks continuously for several minutes. This is normal erase/write activity—**do not power off or remove the battery**; wait until the camera finishes.
+4. After moving from `E144` to `E148`, subsequent incremental updates must use `--model 1480` with an incremented `--ver` (e.g., `1400`, `1500`), and `--only-0100-0106` is recommended.
+5. **Rolling back to stock OM-5 Mk1 (`E144`)**: Once flashed with `E148` (e.g., `model=1480, ver=1300`), placing official `E144 v1.2` (`model=1440, ver=1200`) directly on the SD card will not be recognized. To roll back, repack the official `E144 v1.2` `0x0100` / `0x0101` / `0x0106` / `0x0102` blocks (still omitting `0x010e`) with `model=1480` and a `0x0100` `ver` higher than the currently installed version (e.g., `1900`), verify guards and checksums, and flash via `MENU → Setup → Firmware`.
+
+## Documentation
+
+- [Technical Summary & Rationale (`docs/TECHNICAL_SUMMARY.en.md`)](docs/TECHNICAL_SUMMARY.en.md)
+- [Exact Patch Reference & Partition Map (`docs/PATCH_REFERENCE.en.md`)](docs/PATCH_REFERENCE.en.md)
+
+## License
+
+The scripts and documentation in this repository are released under the [MIT License](LICENSE). This license does not cover any third-party proprietary firmware binaries.
