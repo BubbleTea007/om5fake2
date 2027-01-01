@@ -12,7 +12,7 @@ All offsets and bytes below refer to the descrambled payload of official **`OLY_
 |---|---|---|---|
 | `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 37 MN10300 patches |
 | `0x0101` | `0x42140000..0x42d40000` (`0xbfffc0`) | `0x42140000..0x42ea0000` (`0xd5ffc0`) | Unmodified `E148` |
-| `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + repacked `part[9]` SquashFS |
+| `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + repacked `part[9]` SquashFS (with `--enhanced`, also the 4.5 `wl_test` / `isc_olnet` patches) |
 | `0x0102` | `0x45c20000..0x46620000` (`0x9fffc0`) | `0x45cc0000..0x463c0000` (`0x6fffc0`) | `E148` trimmed to `0x45c20000..0x46360000` (`0x73ffc0`) |
 | `0x010e` | `load=0x00000000` (`0x3ffc0`) | `load=0x00000000` (`0x3ffc0`) | **Always omitted** (preserve stock `E144`) |
 
@@ -145,7 +145,34 @@ For exact byte sequences, see `E148_MAIN_PATCHES` in [scripts/build_om5fake2.py]
   - `/etc/init.d/wifi`: only updates `HCD_FILE` to `/lib/firmware/BCM4345C0_003.001.025.0144.0266.hcd`, keeping stock `bsa_server` (`-b` and `-all=0`) and `blebridge` launch options.
 - `--diag` mode (optional):
   - Appends `C:/ARMS99.TXT` output in `S99oly`.
-  - Redirects `blebridge` to `/tmp/ble.log` and writes `C:/ARMBOOT.TXT` at `+8s` in `wifi`.
+  - Redirects `blebridge` to `/tmp/ble.log` and writes `C:/ARMBOOT.TXT` at `+8s` in `wifi`; the latter additionally captures `/etc/hostapd.conf`, hostapd PID/run state, `wl_test*` and `/tmp/wl_test.log`, `wl status/chan_info/bss`, NVRAM tail, `/proc/net/wireless`, and `dmesg` tail.
+
+### 4.5 Optional Firmware Enhancement `--enhanced`: Wi-Fi 5 GHz Patches (off by default)
+
+> Effective only with `--enhanced`; the 37 `0x0100` main-firmware patches and `0x0102`/`0x010e` are untouched, and default builds keep stock behavior.  
+> **Hardware prerequisite**: this patch applies only to the **OM-5 Mark I (E144)** with its Murata Type 1MW / Infineon CYW43455 dual-band 802.11ac module (2.4/5 GHz, 1×1, 20/40/80 MHz, up to 433.3 Mbps PHY). **OM-5 Mark II (E148)** hardware uses Murata Type 1YN / CYW43439 (2.4 GHz 802.11n only, no 5 GHz RF) and is **not** supported.
+
+#### 4.5.1 `/usr/bin/wl_test` Dynamic Channel-Selection Wrapper
+
+- The original `/usr/bin/wl_test` (ELF 32-bit ARM PIE, `9,516` B, SHA-256 `0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b`) is renamed to `/usr/bin/wl_test.orig` (`0755`).
+- `/usr/bin/wl_test` becomes a `0755` shell script:
+  1. On `ch_sel`, runs `wl down` / `wl up`;
+  2. Uses `wl chan_info` to filter active (`A Band`, not `Restricted/Passive`) channels among 36/40/44/48;
+  3. Runs `wl scan -c <list>`, waits 1 second, counts APs per channel from `wl scanresults`, and returns the least crowded channel via the **process exit status** expected by `isc_olnet`;
+  4. If no usable 5 GHz channel exists or the scan fails, executes `exec /usr/bin/wl_test.orig ch_sel` to fall back to stock 2.4 GHz 1/6/11 logic;
+  5. Passes all other arguments through to `wl_test.orig`.
+- Script SHA-256: clean `5b72c92fa17eef988b26667486595fe47caf54c3a60f0579701984714b57aba1`; `--diag` variant (with `log()` to `/tmp/wl_test.log`) `5699a23be4e2fee89e994fcac5945f767ca806852efbaa344c7e3cf2a722e754`.
+
+#### 4.5.2 `/usr/bin/isc_olnet` NVRAM Region-Code Patches
+
+| Offset | Before | After | Description |
+|---:|---|---|---|
+| `0x0f860` | `63636f64653d25730d0a0000` (`ccode=%s\r\n\0\0`) | `63636f64653d4a500d0a0000` (`ccode=JP\r\n\0\0`) | `ol_wifi_nvram_country_set()` now always writes `ccode=JP` |
+| `0x0f86c` | `7265677265763d25640d0a00` (`regrev=%d\r\n\0`) | `7265677265763d300d0a0000` (`regrev=0\r\n\0\0`) | Always writes `regrev=0` (same value as the original main firmware) |
+
+- Patched `/usr/bin/isc_olnet` SHA-256: `ecc2bddd87dccb1742e072c00ad3962c4296ee0b27af039c2a6e1f00874d4539`.
+- `isc_olnet` then takes its stock 5 GHz branch and generates `/etc/hostapd.conf` with key entries: `interface=wlan0`, `driver=nl80211`, `ieee80211n=1`, `ieee80211ac=1`, `wmm_enabled=1`, `ieee80211d=1`, `ieee80211h=1`, `country_code=JP`, `hw_mode=a`, `channel=<36|40|44|48>`, `vht_oper_chwidth=1`, `vht_oper_centr_freq_seg0_idx=42`, `ht_capab=[HT40-][HT40+][SHORT-GI-20][SHORT-GI-40]`, `vht_capab=[SHORT-GI-80]`.
+- `build_manifest.json` records `enhanced_enabled` at top level and script/ELF/`isc_olnet` hashes plus before/after hex under `squashfs_repack.wifi_5g`.
 
 ---
 

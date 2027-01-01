@@ -23,7 +23,7 @@ The port uses a **minimal-diff** strategy:
 
 ---
 
-## 2. Six Core Adaptation Modules
+## 2. Six Core Adaptation Modules & Optional Enhancement
 
 ### 2.1 Flash Partition & `SOUND.BIN` Window Alignment
 - `E144`'s `SOUND.BIN` resides at **`0x463c0000..0x469e0000`**, whereas `E148` defaults to `0x46620000..0x46c40000`.
@@ -79,6 +79,28 @@ Static disassembly confirms the two bodies mount completely different I2C IO exp
   - When downloading the `BCM4345C0` `.hcd` over `/dev/ttyS1` exceeds 1.0 s, `blebridge` times out early and invokes `oly_ble_bsa_server_cont(2)` (`kill -TERM` + removes the PID file), leaving Bluetooth undiscoverable, hanging disconnect, blinking the BT icon, and preventing power-switch shutdown.
 - **Change**: Patch **4 bytes** of ARM code (`/usr/bin/blebridge @ 0xa870`): `090053e3` → `310053e3` (`cmp r3, #49`), restoring `E144`'s 5.0 s retry window.
 
+### 2.7 Optional Firmware Enhancement `--enhanced`: Wi-Fi 5 GHz / 802.11ac VHT80 Unlock (off by default)
+- **Hardware prerequisite (OM-5 Mark I / E144 only)**: this enhancement works because the module fitted to the E144 body — **Murata Type 1MW / Infineon CYW43455 (BCM43455)** — itself supports dual-band 5 GHz and 802.11ac; the E144 NVRAM also contains dual-band 1×1 80 MHz RF parameters such as `aa2g=1`/`aa5g=1`, `rxchain=1`/`txchain=1`, `mcsbw805g*`, and `btc_mode=1`. By contrast, **OM-5 Mark II (E148) hardware uses Murata Type 1YN / CYW43439, which supports only 2.4 GHz 802.11n and has no 5 GHz RF front-end; this enhancement therefore applies only to E148 firmware ported to E144 hardware, not to E148 hardware, and is not guaranteed on other hardware**.
+
+| Body | Wireless module / chip | Wi-Fi hardware capability |
+|---|---|---|
+| OM-5 Mark I (E144) | Murata Type 1MW / Infineon CYW43455 (BCM43455) | Dual-band 2.4/5 GHz, 802.11a/b/g/n/ac, 1×1 SISO, 20/40/80 MHz, up to 433.3 Mbps PHY |
+| OM-5 Mark II (E148) | Murata Type 1YN / CYW43439 | 2.4 GHz only, 802.11b/g/n; no 5 GHz RF; this enhancement does not apply |
+
+- **Background**: E148's `isc_olnet` already contains a complete 5 GHz hostapd generator: when the AP channel is `> 14`, `ap_conf_add_channel` emits `ieee80211d=1`, `ieee80211h=1`, `country_code=JP`, `hw_mode=a`, `channel=%d`, `vht_oper_chwidth=1`, `vht_oper_centr_freq_seg0_idx=%d`; `ap_conf_add_misc` appends `ht_capab=[HT40-][HT40+][SHORT-GI-20][SHORT-GI-40]` and `vht_capab=[SHORT-GI-80]`; `ap_conf_add_if` unconditionally writes `ieee80211n=1`/`ieee80211ac=1`/`wmm_enabled=1`.
+- **Root cause of the stock 2.4 GHz-only behavior**:
+  1. The main firmware's 352-byte Wi-Fi config sets `channel=0`, so `isc_olnet` runs `/usr/bin/wl_test ch_sel` and uses its **process exit status** as the AP channel; stock `wl_test` only scans and selects among 2.4 GHz channels 1/6/11.
+  2. The main firmware config's `ccode=XZ` / `regrev=0` is appended to NVRAM by the stock `ol_wifi_nvram_country_set()` (in the writable overlay layer, not Flash); with the 43455 CLM, `XZ` leaves 5 GHz channels `Restricted, Passive`, so firmware rejects AP startup: `brcmf_cfg80211_start_ap: SET SSID error (-52)` → `AP-DISABLED`.
+- **Changes (`0x0106` SquashFS only, off by default; future enhancements belong under `--enhanced`)**:
+  1. The original `/usr/bin/wl_test` is preserved as `/usr/bin/wl_test.orig`; `/usr/bin/wl_test` becomes a `0755` shell wrapper. On `ch_sel` it runs `wl down/up`, filters channels 36/40/44/48 via `wl chan_info` for active (`A Band`, not `Restricted/Passive`) ones, runs `wl scan -c ...`, counts APs from `wl scanresults`, and returns the least crowded channel as its exit status; if no usable 5 GHz channel exists or the scan fails, it falls back with `exec /usr/bin/wl_test.orig ch_sel` to the stock 2.4 GHz 1/6/11 logic. All other arguments are passed through to `wl_test.orig`.
+  2. Two equal-length `fprintf` format-string patches in `/usr/bin/isc_olnet`: at `0xf860`, `ccode=%s\r\n` → `ccode=JP\r\n`; at `0xf86c`, `regrev=%d\r\n` → `regrev=0\r\n`. Runtime NVRAM writes are thus fixed to `JP/0`, matching the hostapd template's existing `country_code=JP`.
+- **Real-hardware verification (E144)**: NVRAM tail shows `ccode=JP` / `regrev=0`; `wl chan_info` shows 36/40/44/48 as `A Band` (not `Restricted/Passive`); `/etc/hostapd.conf` contains `hw_mode=a`, `channel=36`, `ieee80211ac=1`, `vht_oper_chwidth=1`, `vht_oper_centr_freq_seg0_idx=42`, `vht_capab=[SHORT-GI-80]`; logs show `AP-ENABLED` with no `SET SSID error (-52)`; phone connection and OI.Share control work.
+- **Notes & limits**:
+  - The regulatory domain is fixed to `JP` and automatic selection only uses non-DFS 36/40/44/48; these are usable in most regions, but indoor-use/TX-power compliance differs by country — regional configuration is recommended before release.
+  - The rootfs ships no signed `regulatory.db`, so the kernel logs `cfg80211: failed to load regulatory.db`; this does not affect the current brcmfmac custom regdomain + firmware NVRAM `ccode=JP` path.
+  - `AP-ENABLED` appears about 8 seconds after hostapd starts because of the `HT_SCAN` phase.
+  - The OI.Share full-size image download stall is still under investigation (connection, control, and viewing work; need to distinguish lighttpd/`isc_file`/FastCGI file service vs bulk-link issue).
+
 ---
 
 ## 3. Hardware Differences Overview & Future Research Directions
@@ -92,9 +114,10 @@ Static disassembly confirms the two bodies mount completely different I2C IO exp
 | Adapted | ARM wireless firmware & `blebridge` | Infineon `v5.15.58` + `E144` NVRAM/`.hcd` + 2 symlinks + `blebridge` 5.0 s timeout |
 | Shared / Compatible | Linux kernel / DTB / driver | `Linux 5.10.197`, DTB, and `brcmfmac v5.15.58` reused directly |
 | Shared / Compatible | USB-C / PD software stack | Both generations share the TruePic IX / OM-1 family `PC_PD_COM` / `USB_PD` framework |
+| Optional (`--enhanced`) | Wi-Fi 5 GHz / 802.11ac VHT80 | Dynamic selection 36/40/44/48 (2.4 GHz fallback) + `isc_olnet` NVRAM `ccode=JP/regrev=0` (`0x0106` only; E144 Type 1MW / 43455 hardware only; region/compliance and download notes in 2.7) |
 | Open / Future Work | `Micro-USB` vs `USB-C` | Charging, power delivery, and MTP/PTP edge cases without a physical PD controller |
 | Open / Future Work | Physical `CP` button mapping | `E144` lacks a dedicated `CP` button; key-table and custom Fn mapping can be audited further |
 | Open / Future Work | Sensor calibration & battery life | Electronic level accuracy/axes, high-speed bursts, and long-term BT sleep/wake power draw |
 | Open / Future Work | Future releases & ecosystem | Relocation to future `E148` v1.2+ updates and integration with community tools such as `omkit` |
 
-- `scripts/build_om5fake2.py` **produces a clean release build by default** (no diagnostic logging scripts). For further ARM Linux or wireless research, pass `--diag` to write `C:/ARMS99.TXT` (`uname`/`lsmod`/directories/`dmesg`) and `C:/ARMBOOT.TXT` (`ps`/`ifconfig`/`hostapd_cli`/`ble.log`/`syslog`).
+- `scripts/build_om5fake2.py` **produces a clean release build by default** (no diagnostic logging scripts; `--enhanced` is also off by default). For further ARM Linux or wireless research, pass `--diag` to write `C:/ARMS99.TXT` (`uname`/`lsmod`/directories/`dmesg`) and `C:/ARMBOOT.TXT` (`ps`/`ifconfig`/`hostapd_cli`/`hostapd.conf`/`wl_test.log`/`wl chan_info`/`wl status`/NVRAM tail/`dmesg` tail/`ble.log`/`syslog`).

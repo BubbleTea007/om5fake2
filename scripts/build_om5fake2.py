@@ -59,6 +59,90 @@ E148_PICS_TRIM_LEN = 0x0073FFC0
 # Official Infineon FMAC firmware release matching E148 brcmfmac v5.15.58
 IFX_FW_RELEASE = "release-v5.15.58-2023_0901"
 
+# E148 main firmware sends ccode=XZ / regrev=0 to isc_olnet, which is written to NVRAM before
+# brcmfmac loads the 43455 firmware. XZ is a valid CLM entry but leaves 5 GHz channels
+# Restricted/Passive, so brcmfmac start_ap fails with SET SSID error (-52). For the 5 GHz
+# experiment we rewrite isc_olnet's two fprintf format strings in place (same byte length)
+# so the NVRAM always gets ccode=JP / regrev=0, matching the hardcoded hostapd country_code=JP.
+ISC_OLNET_COUNTRY_PATCHES = [
+    {
+        "name": "olnet_nvram_ccode_JP",
+        "offset": 0xF860,
+        "before": b"ccode=%s\r\n\x00\x00",
+        "after": b"ccode=JP\r\n\x00\x00",
+    },
+    {
+        "name": "olnet_nvram_regrev_0",
+        "offset": 0xF86C,
+        "before": b"regrev=%d\r\n\x00",
+        "after": b"regrev=0\r\n\x00\x00",
+    },
+]
+
+
+# Non-DFS 5 GHz VHT80 block supported by isc_olnet's channel table (36/40/44/48 -> seg0 idx 42)
+WIFI_5G_SCAN_CHANNELS = (36, 40, 44, 48)
+WIFI_5G_VHT_CENTER_SEG0_IDX = 42
+
+
+def build_wl_test_5g_script(debug: bool = False) -> bytes:
+    """Wi-Fi 5 GHz auto-channel helper with 2.4 GHz fallback.
+
+    isc_olnet's ol_wifi_start() calls `/usr/bin/wl_test ch_sel` when the main
+    firmware supplies channel=0, then uses its process exit status as the AP
+    channel. Stock wl_test only picks among 2.4 GHz channels 1/6/11. Here we:
+      1. bring wlan0 down/up;
+      2. ask `wl chan_info` for active (not Restricted/Passive) 5 GHz channels
+         among 36/40/44/48;
+      3. scan those channels and pick the least crowded one;
+      4. only if no usable/active 5 GHz channel is available (or the scan fails),
+         fall back to the stock /usr/bin/wl_test.orig ch_sel (2.4 GHz 1/6/11).
+    Returns the chosen channel via the process exit status, as isc_olnet expects.
+    """
+    log_def = 'log() { echo "$*" >> /tmp/wl_test.log; }' if debug else 'log() { :; }'
+    return (
+        "#!/bin/sh\n"
+        "# Wi-Fi 5GHz auto-channel wrapper: ch_sel exit status is the AP channel.\n"
+        "# Prefer active non-DFS 5GHz channels 36/40/44/48, else fall back to stock 2.4GHz ch_sel.\n"
+        f"{log_def}\n"
+        "case \"$1\" in\n"
+        "  ch_sel)\n"
+        "    log \"ch_sel: probing 5GHz channels 36/40/44/48\"\n"
+        "    /usr/bin/wl down >/dev/null 2>&1\n"
+        "    /usr/bin/wl up >/dev/null 2>&1\n"
+        "    CANDS=$(/usr/bin/wl chan_info 2>/dev/null | awk '/^Channel[ \\t]+(36|40|44|48)[ \\t]/ && /A Band/ && !/Restricted/ && !/Passive/ {print $2}' | tr '\\n' ' ')\n"
+        "    log \"5g active candidates: $CANDS\"\n"
+        "    if [ -n \"$CANDS\" ]; then\n"
+        "      CH_LIST=$(echo $CANDS | tr ' ' ',')\n"
+        "      log \"5g scan -c $CH_LIST\"\n"
+        "      if /usr/bin/wl scan -c \"$CH_LIST\" >/dev/null 2>&1; then\n"
+        "        sleep 1\n"
+        "        /usr/bin/wl scanresults > /tmp/wl_scanresults 2>/dev/null\n"
+        "        CHOSEN=\"\"\n"
+        "        BEST_N=\"\"\n"
+        "        for ch in $CANDS; do\n"
+        "          cnt=$(awk -v ch=\"$ch\" '/Channel:/ { line=$0; sub(/^.*Channel:[ \\t]*/, \"\", line); sub(/[^0-9].*$/, \"\", line); if (line == ch) n++ } END { print n+0 }' /tmp/wl_scanresults)\n"
+        "          log \"5g ch $ch: $cnt AP(s)\"\n"
+        "          if [ -z \"$BEST_N\" ] || [ \"$cnt\" -lt \"$BEST_N\" ]; then\n"
+        "            BEST_N=$cnt\n"
+        "            CHOSEN=$ch\n"
+        "          fi\n"
+        "        done\n"
+        "        if [ -n \"$CHOSEN\" ]; then\n"
+        "          log \"5g chosen: $CHOSEN\"\n"
+        "          exit \"$CHOSEN\"\n"
+        "        fi\n"
+        "      fi\n"
+        "    fi\n"
+        "    log \"fallback to 2.4GHz wl_test.orig ch_sel\"\n"
+        "    exec /usr/bin/wl_test.orig ch_sel\n"
+        "    ;;\n"
+        "  *)\n"
+        "    exec /usr/bin/wl_test.orig \"$@\"\n"
+        "    ;;\n"
+        "esac\n"
+    ).encode("utf-8")
+
 # E144 BCM43455 / BCM4345C0 firmware mapping inside E148 SquashFS
 HCD_E148_NAME = "CYW4343A2_001.003.016.0068.0000_Generic_UART_37_4MHz_wlbga_BU_OMDS_Type1YN_dl_signed.hcd"
 HCD_E144_NAME = "BCM4345C0_003.001.025.0144.0266.hcd"
@@ -80,6 +164,15 @@ WIFI_DIAG_BLOCK = (
     '\t\t( sleep 8; { echo "=== wifi +8s ==="; ps; ls -la /var/run/; '
     'cat /var/run/bsa_server.pid 2>&1; ifconfig -a; '
     'echo "--- hostapd_cli status ---"; /usr/bin/hostapd_cli status 2>&1; '
+    'echo "--- hostapd.conf ---"; cat /etc/hostapd.conf 2>&1; '
+    'echo "--- hostapd pid/run ---"; cat /var/run/hostapd.pid 2>&1; ls -la /var/run/hostapd 2>&1; '
+    'echo "--- wl_test files/log ---"; ls -la /usr/bin/wl_test* 2>&1; cat /usr/bin/wl_test 2>&1; cat /tmp/wl_test.log 2>&1; '
+    'echo "--- wl status ---"; /usr/bin/wl status 2>&1; '
+    'echo "--- wl chan_info ---"; /usr/bin/wl chan_info 2>&1; '
+    'echo "--- wl bss ---"; /usr/bin/wl bss 2>&1; '
+    'echo "--- nvram tail ---"; tail -n 20 /lib/firmware/cypress/cyfmac43455-sdio.txt 2>&1; '
+    'echo "--- /proc/net/wireless ---"; cat /proc/net/wireless 2>&1; '
+    'echo "--- dmesg tail ---"; dmesg | tail -n 160 2>&1; '
     'echo "--- ble.log ---"; cat /tmp/ble.log 2>&1; '
     'echo "--- syslog ---"; cat /var/log/messages 2>&1; } '
     '> /tmp/armboot.txt 2>&1; /usr/bin/sd_reader w /tmp/armboot.txt C:/ARMBOOT.TXT ) &\n'
@@ -470,6 +563,7 @@ def patch_e148_data(
     unsquashfs: str,
     mksquashfs: str,
     enable_diag: bool,
+    enhanced: bool = False,
 ) -> tuple[bytes, dict]:
     # 1. Load & verify official Infineon cyfmac43455-sdio.{bin,clm_blob} + E144 NVRAM & BCM4345C0 .hcd
     gz_off = 0x1ED1FE0  # gzipped cpio initrd offset inside E144 v1.2 0x0106 decoded body
@@ -599,6 +693,61 @@ def patch_e148_data(
         subprocess.run(["sh", "-n", str(wifi_sh)], check=True)
         wifi_sh_sha = sha256(wifi_txt_new.encode("utf-8"))
 
+        # 4c. Optional firmware enhancements (--enhanced): currently Wi-Fi 5GHz unlock
+        wifi_5g_info = None
+        if enhanced:
+            wl_test_p = root_dir / "usr" / "bin" / "wl_test"
+            assert wl_test_p.is_file() and not wl_test_p.is_symlink(), (
+                "Expected /usr/bin/wl_test regular ELF in E148 rootfs"
+            )
+            wl_test_orig_p = root_dir / "usr" / "bin" / "wl_test.orig"
+            assert not wl_test_orig_p.exists(), "Unexpected pre-existing /usr/bin/wl_test.orig"
+            os.rename(wl_test_p, wl_test_orig_p)
+            os.chmod(wl_test_orig_p, 0o755)
+            wl_script = build_wl_test_5g_script(debug=enable_diag)
+            wl_test_p.write_bytes(wl_script)
+            os.chmod(wl_test_p, 0o755)
+            subprocess.run(["sh", "-n", str(wl_test_p)], check=True)
+
+            # Also force isc_olnet's NVRAM ccode/regrev write to JP/0 so the 43455 firmware
+            # provides active 5 GHz channels (otherwise ccode=XZ leaves 5 GHz passive).
+            isc_p = root_dir / "usr" / "bin" / "isc_olnet"
+            assert isc_p.is_file() and not isc_p.is_symlink(), "Expected /usr/bin/isc_olnet in E148 rootfs"
+            isc_buf = bytearray(isc_p.read_bytes())
+            isc_patches = []
+            for p in ISC_OLNET_COUNTRY_PATCHES:
+                off = p["offset"]
+                before = p["before"]
+                after = p["after"]
+                assert len(before) == len(after), f"Patch length mismatch for {p['name']}"
+                got = bytes(isc_buf[off:off + len(before)])
+                assert got == before, (
+                    f"isc_olnet patch {p['name']} @ 0x{off:x}: expected {before!r}, got {got!r}"
+                )
+                isc_buf[off:off + len(after)] = after
+                isc_patches.append({
+                    "name": p["name"],
+                    "offset": f"0x{off:x}",
+                    "before": before.hex(),
+                    "after": after.hex(),
+                })
+            isc_p.write_bytes(bytes(isc_buf))
+            os.chmod(isc_p, 0o755)
+            wifi_5g_info = {
+                "enabled": True,
+                "mode": "auto-5g-with-2.4g-fallback",
+                "preferred_5g_channels": list(WIFI_5G_SCAN_CHANNELS),
+                "vht_center_seg0_idx": WIFI_5G_VHT_CENTER_SEG0_IDX,
+                "fallback_2g": "/usr/bin/wl_test.orig ch_sel (chan 1/6/11)",
+                "wl_test_script_sha256": sha256(wl_script),
+                "wl_test_orig": "/usr/bin/wl_test.orig",
+                "isc_olnet_sha256": sha256(bytes(isc_buf)),
+                "isc_olnet_patches": isc_patches,
+                "nvram_ccode_forced": "JP",
+                "nvram_regrev_forced": 0,
+                "note": "wl_test ch_sel selects least-crowded active 5GHz channel among 36/40/44/48 (2.4GHz fallback via wl_test.orig); isc_olnet NVRAM ccode/regrev forced to JP/0; isc_olnet then uses its stock hw_mode=a + ieee80211ac=1 + VHT80 hostapd path",
+            }
+
         # 5. Replace E148 CYW4343A2 .hcd with relative symlink to BCM4345C0 .hcd for /usr/bin/blebridge
         old_hcd = root_dir / "lib" / "firmware" / HCD_E148_NAME
         if old_hcd.exists() or old_hcd.is_symlink():
@@ -673,6 +822,11 @@ def patch_e148_data(
             assert new_meta[pth]["ftype"] == "-" and new_meta[pth]["mode"] == 0o755, (
                 f"Bad mode on {pth}: {new_meta[pth]}"
             )
+        if wifi_5g_info is not None:
+            for pth in ("/usr/bin/wl_test", "/usr/bin/wl_test.orig"):
+                assert new_meta[pth]["ftype"] == "-" and new_meta[pth]["mode"] == 0o755, (
+                    f"Bad mode on {pth}: {new_meta[pth]}"
+                )
         hcd_link = new_meta[f"/lib/firmware/{HCD_E148_NAME}"]
         assert hcd_link["ftype"] == "l" and hcd_link["target"] == HCD_E144_NAME, f"Bad HCD symlink: {hcd_link}"
         nvram_link = new_meta[f"/{NVRAM_E148_REL}"]
@@ -691,6 +845,7 @@ def patch_e148_data(
                 "lib/firmware/cypress/cyfmac43455-sdio.clm_blob",
                 NVRAM_E144_REL,
                 f"lib/firmware/{HCD_E144_NAME}",
+                *( ["usr/bin/wl_test", "usr/bin/wl_test.orig", "usr/bin/isc_olnet"] if wifi_5g_info is not None else [] ),
             ],
             capture_output=True, text=True, check=False,
         )
@@ -700,6 +855,18 @@ def patch_e148_data(
         assert sha256((verify_dir / "etc/init.d/S99oly").read_bytes()) == s99_sh_sha, "S99oly script mismatch"
         assert sha256((verify_dir / "etc/init.d/wifi").read_bytes()) == wifi_sh_sha, "wifi script mismatch"
         assert sha256((verify_dir / "usr/bin/blebridge").read_bytes()) == ble_sha, "blebridge binary mismatch"
+        if wifi_5g_info is not None:
+            got_script = (verify_dir / "usr/bin/wl_test").read_bytes()
+            assert got_script == build_wl_test_5g_script(debug=enable_diag), "wl_test 5GHz wrapper mismatch"
+            assert sha256(got_script) == wifi_5g_info["wl_test_script_sha256"], "wl_test wrapper SHA mismatch"
+            assert (verify_dir / "usr/bin/wl_test.orig").read_bytes()[:4] == b"\x7fELF", "wl_test.orig is not ELF"
+            got_isc = (verify_dir / "usr/bin/isc_olnet").read_bytes()
+            assert sha256(got_isc) == wifi_5g_info["isc_olnet_sha256"], "isc_olnet SHA mismatch"
+            for p in ISC_OLNET_COUNTRY_PATCHES:
+                off = p["offset"]
+                assert got_isc[off:off + len(p["after"])] == p["after"], (
+                    f"isc_olnet NVRAM country patch {p['name']} missing in repacked rootfs"
+                )
 
         # 9. Write into part[9] and update sub[5].size
         padded_sq = new_sq_raw + b"\x00" * (padded_len - len(new_sq_raw))
@@ -729,6 +896,7 @@ def patch_e148_data(
             "blebridge_patch": ble_patch_info,
             "hcd_symlink": f"/lib/firmware/{HCD_E148_NAME} -> {HCD_E144_NAME}",
             "nvram_symlink": f"/{NVRAM_E148_REL} -> cyfmac43455-sdio.txt",
+            "wifi_5g": wifi_5g_info,
             "diag_logs": ["C:/ARMS99.TXT", "C:/ARMBOOT.TXT"] if enable_diag else [],
         }
     return bytes(buf), info
@@ -771,7 +939,21 @@ def main():
         action="store_true",
         help="Inject non-blocking SD-card diagnostic logs (C:/ARMS99.TXT, C:/ARMBOOT.TXT). Off by default.",
     )
+    enh_grp = parser.add_argument_group("firmware enhancements (--enhanced)")
+    enh_grp.add_argument(
+        "--enhanced",
+        action="store_true",
+        help=(
+            "Enable optional firmware enhancements (off by default). Currently: Wi-Fi 5GHz unlock - replace "
+            "/usr/bin/wl_test with a ch_sel wrapper that prefers the least-crowded active non-DFS 5GHz channel "
+            "among 36/40/44/48 and falls back to the stock 2.4GHz chooser; also forces isc_olnet NVRAM "
+            "ccode/regrev to JP/0. Patches 0x0106 only. Future firmware enhancements belong under this flag."
+        ),
+    )
     args = parser.parse_args()
+
+    if args.enhanced and args.only_0100:
+        sys.exit("ERROR: --enhanced patches 0x0106 and cannot be combined with --only-0100")
 
     e148_path = Path(args.e148)
     e144_path = Path(args.e144)
@@ -838,6 +1020,8 @@ def main():
         unsquashfs = find_tool("unsquashfs", args.unsquashfs)
         mksquashfs = find_tool("mksquashfs", args.mksquashfs)
         mode_lbl = "DIAG" if args.diag else "CLEAN"
+        if args.enhanced:
+            mode_lbl += "+ENHANCED(WIFI5G-auto)"
         print(f"[4/5] Repacking E148 0x0106 part[9] SquashFS ({mode_lbl}: IFX cyfmac43455 + BCM4345C0 + blebridge 5s)...")
         data_dec, sqfs_info = patch_e148_data(
             e148_blocks[0x0106]["body"],
@@ -846,6 +1030,7 @@ def main():
             unsquashfs,
             mksquashfs,
             args.diag,
+            enhanced=args.enhanced,
         )
         print(
             f"      SquashFS verified: {sqfs_info['new_bytes_used_dec']} B "
@@ -926,6 +1111,7 @@ def main():
         "internal_0100_version": f"0x{stock_0100_ver:04x}",
         "filename_version": file_ver_str,
         "blocks_mode": blocks_mode,
+        "enhanced_enabled": args.enhanced,
         "diag_enabled": args.diag,
         "omitted_blocks": omitted_blocks,
         "source_e148_sha256": e148_sha,

@@ -7,10 +7,15 @@ Verifies:
   - If 0x0100 present: all 37 MN10300 patch sites match expected post-patch bytes
   - If 0x0106 present: part[9] SquashFS magic/flags/alignment, 203 device nodes, 4 firmware blobs,
     both symlinks, blebridge 5s retry patch @ 0xa870, and `sh -n` on /etc/init.d/wifi
+  - If built with --enhanced (Wi-Fi 5GHz enhancement): /usr/bin/wl_test is a 0755 shell wrapper that
+    scans active 5GHz channels 36/40/44/48 and falls back to stock /usr/bin/wl_test.orig (2.4GHz),
+    wl_test.orig is the original ELF binary, and isc_olnet's NVRAM ccode/regrev format strings are
+    patched to JP/0
 """
 from __future__ import annotations
 
 import argparse
+import re
 import struct
 import subprocess
 import sys
@@ -66,6 +71,14 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
         for pth in ("/etc/init.d/S99oly", "/etc/init.d/wifi", "/usr/bin/blebridge"):
             assert meta[pth]["ftype"] == "-" and meta[pth]["mode"] == 0o755, f"Bad mode at {pth}: {meta[pth]}"
 
+        has_wifi_5g = "/usr/bin/wl_test.orig" in meta
+        if has_wifi_5g:
+            for pth in ("/usr/bin/wl_test", "/usr/bin/wl_test.orig"):
+                assert pth in meta and meta[pth]["ftype"] == "-" and meta[pth]["mode"] == 0o755, (
+                    f"Bad Wi-Fi 5GHz wl_test file at {pth}: {meta.get(pth)}"
+                )
+            print("  [PASS] 0x0106 Wi-Fi 5GHz wl_test wrapper + wl_test.orig metadata verified")
+
         hcd_link = meta[f"/lib/firmware/{b.HCD_E148_NAME}"]
         assert hcd_link["ftype"] == "l" and hcd_link["target"] == b.HCD_E144_NAME, f"Bad HCD symlink: {hcd_link}"
         nvram_link = meta[f"/{b.NVRAM_E148_REL}"]
@@ -73,17 +86,19 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
         print("  [PASS] 0x0106 symlinks verified (HCD + NVRAM)")
 
         ext_p = td_p / "ext"
+        extract_list = [
+            "etc/init.d/S99oly",
+            "etc/init.d/wifi",
+            "usr/bin/blebridge",
+            "lib/firmware/cypress/cyfmac43455-sdio.bin",
+            "lib/firmware/cypress/cyfmac43455-sdio.clm_blob",
+            b.NVRAM_E144_REL,
+            f"lib/firmware/{b.HCD_E144_NAME}",
+        ]
+        if has_wifi_5g:
+            extract_list += ["usr/bin/wl_test", "usr/bin/wl_test.orig", "usr/bin/isc_olnet"]
         subprocess.run(
-            [
-                unsquashfs, "-no-exit-code", "-ignore-errors", "-d", str(ext_p), str(sq_p),
-                "etc/init.d/S99oly",
-                "etc/init.d/wifi",
-                "usr/bin/blebridge",
-                "lib/firmware/cypress/cyfmac43455-sdio.bin",
-                "lib/firmware/cypress/cyfmac43455-sdio.clm_blob",
-                b.NVRAM_E144_REL,
-                f"lib/firmware/{b.HCD_E144_NAME}",
-            ],
+            [unsquashfs, "-no-exit-code", "-ignore-errors", "-d", str(ext_p), str(sq_p), *extract_list],
             capture_output=True, text=True, check=False,
         )
 
@@ -104,6 +119,41 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
         got_ble = ble_bytes[b.BLEBRIDGE_PATCH_OFF:b.BLEBRIDGE_PATCH_OFF + 8]
         assert got_ble == want_ble, f"blebridge @ 0x{b.BLEBRIDGE_PATCH_OFF:x}: expected {want_ble.hex()}, got {got_ble.hex()}"
         print(f"  [PASS] 0x0106 blebridge @ 0x{b.BLEBRIDGE_PATCH_OFF:x}: {got_ble.hex()} (cmp r3, #49; ble)")
+
+        if has_wifi_5g:
+            wl_txt = (ext_p / "usr/bin/wl_test").read_text("utf-8")
+            assert wl_txt.startswith("#!/bin/sh\n"), "wl_test 5GHz wrapper is not a shell script"
+            for needle in (
+                "ch_sel)",
+                "wl chan_info",
+                "/A Band/",
+                "!/Restricted/",
+                "!/Passive/",
+                "(36|40|44|48)",
+                "wl scan -c",
+                "wl scanresults",
+                "5g chosen:",
+                "exec /usr/bin/wl_test.orig ch_sel",
+                'exit "$CHOSEN"',
+            ):
+                assert needle in wl_txt, f"wl_test 5GHz dynamic wrapper missing {needle!r}"
+            assert not re.search(r"^\s*exit\s+\d+\s*$", wl_txt, re.M), (
+                "wl_test wrapper still hardcodes a numeric exit channel"
+            )
+            orig_hdr = (ext_p / "usr/bin/wl_test.orig").read_bytes()[:4]
+            assert orig_hdr == b"\x7fELF", "wl_test.orig is not an ELF binary"
+            print(
+                "  [PASS] 0x0106 Wi-Fi 5GHz unlock: wl_test ch_sel auto-selects least-crowded active "
+                "36/40/44/48 (VHT80 center idx 42) with 2.4GHz wl_test.orig fallback"
+            )
+            isc_bytes = (ext_p / "usr/bin/isc_olnet").read_bytes()
+            for p in b.ISC_OLNET_COUNTRY_PATCHES:
+                off = p["offset"]
+                got = isc_bytes[off:off + len(p["after"])]
+                assert got == p["after"], (
+                    f"isc_olnet NVRAM country patch {p['name']} @ 0x{off:x}: expected {p['after']!r}, got {got!r}"
+                )
+            print("  [PASS] 0x0106 isc_olnet NVRAM country patch verified (ccode=JP, regrev=0)")
 
         # Verify init scripts
         wifi_p = ext_p / "etc/init.d/wifi"

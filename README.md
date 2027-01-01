@@ -12,6 +12,7 @@
 - **IO 扩展芯片 `PER_IOEXP` 驱动替换**（TI `TCA6408A 0x40` → ROHM `BU18508 0x1C`，9 处）
 - **ARM Linux `0x0106` SquashFS 无线固件替换**（Infineon FMAC `v5.15.58` `cyfmac43455-sdio` + `E144` 原厂 NVRAM & `BCM4345C0` `.hcd` + 2 个符号链接）
 - **蓝牙 `usr/bin/blebridge` 超时补丁**（`oly_ble_mgt_open()` 重试上限 `1.0 s` → `5.0 s`，4 字节）
+- **可选固件增强（`--enhanced`，默认关闭）**：**Wi-Fi 5 GHz / 802.11ac VHT80 解锁**（`wl_test` 动态优先扫描活动非 DFS 信道 36/40/44/48 并选择最空闲者，不可用时回退原厂 2.4 GHz 1/6/11；`isc_olnet` 将运行时 NVRAM 区域码固定为 `ccode=JP` / `regrev=0`；仅改 `0x0106` SquashFS）。**该功能依赖 OM-5 Mark I（E144）自带的 Murata Type 1MW / CYW43455 双频 5 GHz 硬件，不适用于仅支持 2.4 GHz 的 OM-5 Mark II（E148，Type 1YN / CYW43439）原机**
 
 ## 真机验证状态
 
@@ -23,6 +24,7 @@
 | 加速度计（`LSM6DS3/L 0x6a`） | ✅ 正常 |
 | 声音区（`SOUND.BIN @ 0x463c0000`） | ✅ 正常 |
 | Wi-Fi 连接 & OI.Share App 控制 | ✅ 正常 |
+| Wi-Fi 5 GHz AP / 802.11ac VHT80（可选 `--enhanced`，E144 Type 1MW / 43455 硬件） | ✅ 正常（`hostapd` `hw_mode=a`、`AP-ENABLED`，手机连接与控制已验证） |
 | 蓝牙发现 & 配对 | ✅ 正常 |
 | 断开连接（无卡死/异常闪烁） | ✅ 正常 |
 
@@ -74,7 +76,7 @@
   ```
 - 如需在后续研究中查看 ARM Linux 或无线子系统运行日志，可追加 `--diag`（默认关闭）。开启后会向 SD 卡写入非阻塞诊断日志：
   - `C:/ARMS99.TXT`：记录 `uname -a`、`lsmod`、固件目录列表与 `dmesg`
-  - `C:/ARMBOOT.TXT`：记录 `ps`、`ifconfig -a`、`hostapd_cli status`、`/tmp/ble.log` 与 `syslog`
+  - `C:/ARMBOOT.TXT`：记录 `ps`、`ifconfig -a`、`hostapd_cli status`、`/etc/hostapd.conf`、`hostapd` 运行状态、`wl_test*` 与 `/tmp/wl_test.log`、`wl status/chan_info/bss`、NVRAM 末尾、`/proc/net/wireless`、`dmesg` 末尾、`/tmp/ble.log` 与 `syslog`
 
 也可通过 `--e148` / `--e144` / `--ifx-dir` / `--out-dir` 指定自定义路径。
 
@@ -84,7 +86,7 @@
 python3 scripts/verify_container.py build/E1449999.BIN --expect-clean
 ```
 
-会逐项校验容器结构、头尾一致、32 位校验和、保护区无重叠、`0x010e` 已省略、37 处 MN10300 补丁字节、`0x0106` SquashFS 头部与 203 个设备节点、4 个无线固件 SHA-256、2 个符号链接、`blebridge @ 0xa870` 补丁以及 `/etc/init.d/wifi` 语法。
+会逐项校验容器结构、头尾一致、32 位校验和、保护区无重叠、`0x010e` 已省略、37 处 MN10300 补丁字节、`0x0106` SquashFS 头部与 203 个设备节点、4 个无线固件 SHA-256、2 个符号链接、`blebridge @ 0xa870` 补丁以及 `/etc/init.d/wifi` 语法；若为 `--enhanced` 增强版，还会校验动态 `wl_test` 包装脚本（含 5 GHz 扫描/2.4 GHz 回退逻辑）、`wl_test.orig` ELF 以及 `isc_olnet` 的 `ccode=JP` / `regrev=0` 补丁。
 
 ### 3. （可选）`om-emu` 端到端仿真回归
 
@@ -98,7 +100,26 @@ node scripts/verify_emu.mjs \
   --sound /path/to/E144_SOUND.BIN
 ```
 
-预期输出 `Result: 12/12 PASS`。
+预期输出 `Result: 13/13 PASS`。
+
+### 4. 可选固件增强（`--enhanced`，默认关闭）
+
+所有可选固件增强统一收在 `--enhanced` 开关下，默认构建不受影响。当前包含：**Wi-Fi 5 GHz / 802.11ac VHT80 解锁**（仅修改 `0x0106` SquashFS）。
+
+```bash
+# Bootloader 刷机版（DCOLYMP/E1449999.BIN）
+python3 scripts/build_om5fake2.py --enhanced
+
+# 机内菜单升级版（OL_SALES/E1489999.BIN）
+python3 scripts/build_om5fake2.py --model 1480 --enhanced
+```
+
+行为说明：
+- **硬件前提（仅限 E144 / OM-5 Mark I）**：此增强利用的是 E144 机身搭载的 **Murata Type 1MW / Infineon CYW43455（BCM43455）** 本身的硬件能力：2.4/5 GHz 双频、802.11a/b/g/n/ac、1×1 SISO、20/40/80 MHz、最高 433.3 Mbps PHY，E144 NVRAM 亦包含 `aa2g=1`/`aa5g=1`、`rxchain=1`/`txchain=1`、`mcsbw805g*` 等双频 80 MHz 参数。**OM-5 Mark II（E148）原机使用 Murata Type 1YN / CYW43439（仅 2.4 GHz 802.11n，没有 5 GHz 射频），因此该 5 GHz 解锁不适用于 E148 原机，也不保证在其他硬件上生效。**
+- `/usr/bin/wl_test` 替换为动态信道选择脚本（原 ELF 保留为 `/usr/bin/wl_test.orig`）：`ch_sel` 先用 `wl chan_info` 找出 36/40/44/48 中当前活动且非 `Restricted/Passive` 的信道，再通过 `wl scanresults` 统计各信道 AP 数，选最空闲者以退出码返回；若没有可用 5 GHz 信道或扫描失败，则执行 `wl_test.orig ch_sel` 回退原厂 2.4 GHz 1/6/11 逻辑。
+- `/usr/bin/isc_olnet` 的 NVRAM `ccode`/`regrev` 写入固定为 `JP/0`，使 43455 固件的 5 GHz 信道解除 `Restricted/Passive`，并触发其内置的 `hw_mode=a` + `ieee80211ac=1` + VHT80 hostapd 配置路径。
+- 预期 hostapd 配置包含 `hw_mode=a`、`channel=36/40/44/48`、`ieee80211ac=1`、`vht_oper_chwidth=1`、`vht_oper_centr_freq_seg0_idx=42`、`vht_capab=[SHORT-GI-80]`；`AP-ENABLED` 在 WiFi 启动后约 8 秒出现（HT_SCAN 阶段）。
+- 注意：当前固定使用 `JP` 监管域与 36–48 非 DFS 信道；这些信道在多数地区可用，但各地对室内使用/发射功率的合规要求不同，正式发布前应按区域配置；`cfg80211: failed to load regulatory.db` 警告不影响当前固件路径；OI.Share 原图下载问题仍待排查。
 
 ## SD 卡部署、刷机与回退
 
@@ -130,6 +151,9 @@ node scripts/verify_emu.mjs \
 ```bash
 python3 scripts/build_om5fake2.py --model 1480 --only-0100-0106
 # 将 build/E1489999.BIN 复制到 SD 卡的 OL_SALES/E1489999.BIN，通过 MENU → 扳手（设置）→ 固件 执行
+
+# 如需同时启用可选固件增强（例如 Wi-Fi 5 GHz 解锁）：
+python3 scripts/build_om5fake2.py --model 1480 --enhanced
 ```
 
 ## 文档导航

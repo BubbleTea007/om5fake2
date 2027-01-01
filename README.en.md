@@ -12,6 +12,7 @@ The `E148` main firmware code, `Linux 5.10.197` kernel, `brcmfmac v5.15.58` driv
 - **IO expander `PER_IOEXP` driver replacement** (TI `TCA6408A 0x40` → ROHM `BU18508 0x1C`, 9 sites)
 - **ARM Linux `0x0106` SquashFS wireless firmware replacement** (Infineon FMAC `v5.15.58` `cyfmac43455-sdio` + stock `E144` NVRAM & `BCM4345C0` `.hcd` + 2 symlinks)
 - **Bluetooth `usr/bin/blebridge` timeout patch** (`oly_ble_mgt_open()` retry limit `1.0 s` → `5.0 s`, 4 bytes)
+- **Optional firmware enhancements (`--enhanced`, off by default)**: **Wi-Fi 5 GHz / 802.11ac VHT80 unlock** (`wl_test` dynamically scans active non-DFS channels 36/40/44/48 and picks the least crowded one, falling back to stock 2.4 GHz 1/6/11; `isc_olnet` fixes the runtime NVRAM region code to `ccode=JP` / `regrev=0`; `0x0106` SquashFS only). **This relies on the OM-5 Mark I (E144)'s Murata Type 1MW / CYW43455 dual-band 5 GHz hardware and does not apply to OM-5 Mark II (E148, Type 1YN / CYW43439) hardware, which is 2.4 GHz-only.**
 
 ## Real-Hardware Verification Status
 
@@ -23,6 +24,7 @@ Verified end-to-end on real **OM-5 Mark I (`E144`)** hardware:
 | Accelerometer (`LSM6DS3/L 0x6a`) | ✅ Working |
 | Sound region (`SOUND.BIN @ 0x463c0000`) | ✅ Working |
 | Wi-Fi connection & OI.Share app control | ✅ Working |
+| Wi-Fi 5 GHz AP / 802.11ac VHT80 (optional `--enhanced`, E144 Type 1MW / 43455 hardware) | ✅ Working (`hostapd` `hw_mode=a`, `AP-ENABLED`; phone connection & control verified) |
 | Bluetooth discovery & pairing | ✅ Working |
 | Disconnect (no hang or abnormal blinking) | ✅ Working |
 
@@ -74,7 +76,7 @@ To ensure the camera menu and photo EXIF always report the true base firmware ve
   ```
 - For further research on the ARM Linux or wireless subsystems, you may append `--diag` (off by default) to write non-blocking diagnostic logs to the SD card:
   - `C:/ARMS99.TXT`: captures `uname -a`, `lsmod`, firmware directory listings, and `dmesg`
-  - `C:/ARMBOOT.TXT`: captures `ps`, `ifconfig -a`, `hostapd_cli status`, `/tmp/ble.log`, and `syslog`
+  - `C:/ARMBOOT.TXT`: captures `ps`, `ifconfig -a`, `hostapd_cli status`, `/etc/hostapd.conf`, hostapd PID/run state, `wl_test*` and `/tmp/wl_test.log`, `wl status/chan_info/bss`, NVRAM tail, `/proc/net/wireless`, `dmesg` tail, `/tmp/ble.log`, and `syslog`
 
 Custom paths can also be specified via `--e148`, `--e144`, `--ifx-dir`, and `--out-dir`.
 
@@ -84,7 +86,7 @@ Custom paths can also be specified via `--e148`, `--e144`, `--ifx-dir`, and `--o
 python3 scripts/verify_container.py build/E1449999.BIN --expect-clean
 ```
 
-Checks container framing, head/tail parity, 32-bit additive checksums, zero overlap with protected regions, omission of `0x010e`, all 37 MN10300 patch bytes, `0x0106` SquashFS header and 203 device nodes, SHA-256 checksums for all 4 wireless firmware blobs, both symlinks, the `blebridge @ 0xa870` patch, and `/etc/init.d/wifi` shell syntax.
+Checks container framing, head/tail parity, 32-bit additive checksums, zero overlap with protected regions, omission of `0x010e`, all 37 MN10300 patch bytes, `0x0106` SquashFS header and 203 device nodes, SHA-256 checksums for all 4 wireless firmware blobs, both symlinks, the `blebridge @ 0xa870` patch, and `/etc/init.d/wifi` shell syntax. For `--enhanced` builds it additionally verifies the dynamic `wl_test` wrapper (5 GHz scan / 2.4 GHz fallback logic), the preserved `wl_test.orig` ELF, and the `isc_olnet` `ccode=JP` / `regrev=0` patches.
 
 ### 3. (Optional) `om-emu` End-to-End Emulator Regression
 
@@ -98,7 +100,26 @@ node scripts/verify_emu.mjs \
   --sound /path/to/E144_SOUND.BIN
 ```
 
-Expected output: `Result: 12/12 PASS`.
+Expected output: `Result: 13/13 PASS`.
+
+### 4. Optional Firmware Enhancements (`--enhanced`, off by default)
+
+All optional firmware enhancements live under the `--enhanced` flag; default builds are unaffected. Currently this enables the **Wi-Fi 5 GHz / 802.11ac VHT80 unlock** (`0x0106` SquashFS only).
+
+```bash
+# Bootloader flashing build (DCOLYMP/E1449999.BIN)
+python3 scripts/build_om5fake2.py --enhanced
+
+# In-camera menu update build (OL_SALES/E1489999.BIN)
+python3 scripts/build_om5fake2.py --model 1480 --enhanced
+```
+
+Behavior:
+- **Hardware prerequisite (E144 / OM-5 Mark I only)**: this enhancement uses the hardware capability of the module fitted to the E144 body — **Murata Type 1MW / Infineon CYW43455 (BCM43455)** — which is dual-band 2.4/5 GHz, 802.11a/b/g/n/ac, 1×1 SISO, 20/40/80 MHz, up to 433.3 Mbps PHY; the E144 NVRAM also contains dual-band 80 MHz parameters such as `aa2g=1`/`aa5g=1`, `rxchain=1`/`txchain=1`, and `mcsbw805g*`. **OM-5 Mark II (E148) hardware uses Murata Type 1YN / CYW43439 (2.4 GHz 802.11n only, no 5 GHz RF front-end), so this 5 GHz unlock does not apply to E148 hardware and is not guaranteed on other hardware.**
+- `/usr/bin/wl_test` is replaced by a dynamic channel selector (the original ELF is preserved as `/usr/bin/wl_test.orig`): on `ch_sel`, it uses `wl chan_info` to find active, non-`Restricted/Passive` channels among 36/40/44/48, scans them via `wl scan -c`, counts APs from `wl scanresults`, and returns the least crowded channel as its exit status; if no usable 5 GHz channel exists or the scan fails, it executes `wl_test.orig ch_sel` to fall back to the stock 2.4 GHz 1/6/11 logic.
+- `/usr/bin/isc_olnet`'s runtime NVRAM `ccode`/`regrev` writes are pinned to `JP/0`, which lifts the 43455 firmware's `Restricted/Passive` state for 5 GHz channels and triggers its built-in `hw_mode=a` + `ieee80211ac=1` + VHT80 hostapd config path.
+- Expected hostapd configuration includes `hw_mode=a`, `channel=36/40/44/48`, `ieee80211ac=1`, `vht_oper_chwidth=1`, `vht_oper_centr_freq_seg0_idx=42`, and `vht_capab=[SHORT-GI-80]`; `AP-ENABLED` appears about 8 seconds after Wi-Fi start (HT_SCAN phase).
+- Notes: the regulatory domain is currently fixed to `JP` with non-DFS channels 36–48; these channels are usable in most regions, but indoor-use/TX-power compliance differs by country, so regional configuration is recommended before release. The `cfg80211: failed to load regulatory.db` warning does not affect this path. The OI.Share full-size image download stall is still under investigation.
 
 ## SD Card Deployment, Flashing & Rollback
 
@@ -130,6 +151,9 @@ The menu updater is executed by the running `0x0100` firmware (`FIRMUP_SRV`). It
 ```bash
 python3 scripts/build_om5fake2.py --model 1480 --only-0100-0106
 # Copy build/E1489999.BIN to OL_SALES/E1489999.BIN and run MENU → Wrench (Setup) → Firmware
+
+# To include optional firmware enhancements (e.g., Wi-Fi 5 GHz unlock):
+python3 scripts/build_om5fake2.py --model 1480 --enhanced
 ```
 
 ## Documentation
