@@ -744,12 +744,16 @@ def main():
         "--model",
         choices=["1440", "1480"],
         default="1440",
-        help="Container model code (1440 for first-time flash from stock E144, 1480 for updates on already-flashed E148).",
+        help=(
+            "Container model code (default: 1440 for Bootloader DCOLYMP/E1449999.BIN flashing "
+            "on both stock E144 and already-flashed E148; use 1480 only for MENU -> Firmware "
+            "via OL_SALES on already-flashed E148)."
+        ),
     )
     parser.add_argument(
         "--ver",
-        default="1300",
-        help="4-digit hex version code for 0x0100 header and filename (default: 1300).",
+        default="1100",
+        help="4-digit hex version code for 0x0100 header and filename (default: 1100, preserves stock v1.1).",
     )
     mode_grp = parser.add_mutually_exclusive_group()
     mode_grp.add_argument("--only-0100", action="store_true", help="Pack only 0x0100.")
@@ -845,8 +849,10 @@ def main():
         omitted_blocks = ["0x0101 (untouched)", "0x0106 (untouched)", "0x0102 (untouched)", "0x010e (keep stock E144)"]
     elif args.only_0106:
         print(
-            "WARNING: --only-0106 omits 0x0100, so 0x0106 keeps its stock block version and the camera "
-            "updater may skip it unless 0x0100 version is incremented. Prefer --only-0100-0106 --model 1480 --ver <higher>."
+            "NOTE: --only-0106 omits 0x0100. Under Bootloader flashing (DCOLYMP/E1449999.BIN, model=1440), "
+            "the Bootloader compares trailer checksums and does not check ver; under MENU -> Firmware (OL_SALES/), "
+            "the updater may skip it unless 0x0100 is included with an incremented version "
+            "(--only-0100-0106 --model 1480 --ver <higher>)."
         )
         out_specs = [
             ("02_0106_data.decoded.bin", 0x0106, e148_blocks[0x0106]["ver"], e148_blocks[0x0106]["load"], data_dec),

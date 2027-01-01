@@ -60,15 +60,15 @@ The build script strictly verifies the SHA-256 checksum of each input file:
 
 ## Quick Start
 
-### 1. Build a Clean Release Image (no diagnostic logging by default)
+### 1. Build a Clean Release Image (no diagnostic logging by default, preserves stock `1.1`)
 
-- **First-time flash from stock OM-5 Mk1 (`E144`)** (produces a 4-block image `build/E1441300.BIN`, omitting `0x010e`):
+- **Full 4-block build (recommended; defaults to `--model 1440 --ver 1100`)**: outputs `build/E1441100.BIN`, omits `0x010e`, and keeps clean stock `Version 1.1` in the camera menu and EXIF:
   ```bash
-  python3 scripts/build_om5fake2.py --model 1440 --ver 1300
+  python3 scripts/build_om5fake2.py
   ```
-- **Incremental update after `E148` is already flashed** (e.g., updating only `0x0100` + `0x0106`):
+- **Update only `0x0100` + `0x0106` (no version bump needed with Bootloader `DCOLYMP`)**:
   ```bash
-  python3 scripts/build_om5fake2.py --model 1480 --ver 1400 --only-0100-0106
+  python3 scripts/build_om5fake2.py --only-0100-0106
   ```
 - For further research on the ARM Linux or wireless subsystems, you may append `--diag` (off by default) to write non-blocking diagnostic logs to the SD card:
   - `C:/ARMS99.TXT`: captures `uname -a`, `lsmod`, firmware directory listings, and `dmesg`
@@ -79,7 +79,7 @@ Custom paths can also be specified via `--e148`, `--e144`, `--ifx-dir`, and `--o
 ### 2. Offline Container & Patch Verification
 
 ```bash
-python3 scripts/verify_container.py build/E1441300.BIN --expect-clean
+python3 scripts/verify_container.py build/E1441100.BIN --expect-clean
 ```
 
 Checks container framing, head/tail parity, 32-bit additive checksums, zero overlap with protected regions, omission of `0x010e`, all 37 MN10300 patch bytes, `0x0106` SquashFS header and 203 device nodes, SHA-256 checksums for all 4 wireless firmware blobs, both symlinks, the `blebridge @ 0xa870` patch, and `/etc/init.d/wifi` shell syntax.
@@ -98,21 +98,37 @@ node scripts/verify_emu.mjs \
 
 Expected output: `Result: 12/12 PASS`.
 
-## SD Card Deployment & Flashing Notes
+## SD Card Deployment, Flashing & Rollback
 
-1. Copy the generated `.BIN` into `OL_SALES/` on the SD card (on macOS, writing via `cat` redirection and removing `._*` avoids extra metadata; on Linux, use `cp` followed by `sync`):
+### Recommended: Bootloader Flashing (`OK` + Power On, `DCOLYMP/E1449999.BIN`)
+
+The Bootloader at `0x40000000` is always the untouched stock `E144` Bootloader: it scans **`DCOLYMP/E144????.BIN`**, requires **`model == 0x1440`**, and **does not check the `+16` version field** (it compares each block's trailer checksum against Flash and writes any changed block). Consequently, first-time installation, incremental updates, and rollback all share the same path **without bumping minor version numbers**, keeping a clean `Version 1.1` (also convenient for `omkit` `om5m2/fw1100`).
+
+1. Copy `build/E1441100.BIN` to `DCOLYMP/E1449999.BIN` on the SD card (on macOS, writing via `cat` redirection and removing `._*` avoids extra metadata; on Linux, use `cp` followed by `sync`):
    ```bash
-   cat build/E1441300.BIN > "/Volumes/SDCARD/OL_SALES/E1441300.BIN"
-   rm -f "/Volumes/SDCARD/OL_SALES/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
+   mkdir -p "/Volumes/SDCARD/DCOLYMP"
+   cat build/E1441100.BIN > "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
+   rm -f "/Volumes/SDCARD/DCOLYMP/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
    sync
-   xattr -l "/Volumes/SDCARD/OL_SALES/E1441300.BIN"   # should be empty on macOS
-   shasum -a 256 build/E1441300.BIN "/Volumes/SDCARD/OL_SALES/E1441300.BIN"
+   xattr -l "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"   # should be empty on macOS
+   shasum -a 256 build/E1441100.BIN "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    diskutil eject "/Volumes/SDCARD"
    ```
-2. **Update entry point**: If `DCOLYMP/` is present on the SD card, holding `OK` while powering on may not enter firmware update mode. Start the update via **`MENU → Wrench (Setup) → Firmware`**.
-3. **Flashing indicator behavior**: Once flashing begins, the front LED stays solid initially and then blinks continuously for several minutes. This is normal erase/write activity—**do not power off or remove the battery**; wait until the camera finishes.
-4. After moving from `E144` to `E148`, subsequent incremental updates must use `--model 1480` with an incremented `--ver` (e.g., `1400`, `1500`), and `--only-0100-0106` is recommended.
-5. **Rolling back to stock OM-5 Mk1 (`E144`)**: Once flashed with `E148` (e.g., `model=1480, ver=1300`), placing official `E144 v1.2` (`model=1440, ver=1200`) directly on the SD card will not be recognized. To roll back, repack the official `E144 v1.2` `0x0100` / `0x0101` / `0x0106` / `0x0102` blocks (still omitting `0x010e`) with `model=1480` and a `0x0100` `ver` higher than the currently installed version (e.g., `1900`), verify guards and checksums, and flash via `MENU → Setup → Firmware`.
+2. **Start flashing**: With the camera off, hold **`OK`** and switch power **ON**. The screen stays blank while the front LED lights steadily during erase/write, then blinks continuously once finished—**do not power off or remove the battery or card** while writing. Power off and back on normally afterward.
+3. **Delete `DCOLYMP/E1449999.BIN` after flashing** so holding `OK` at power-on later does not re-trigger flashing.
+
+### One-Step Rollback to Stock OM-5 Mk1 (`E144 v1.2`)
+
+Copy the **unmodified** official `OLY_E_144_1200_0000_0000.BIN` directly to **`DCOLYMP/E1449999.BIN`** on the SD card (no `model`/`ver` edits or repacking required), hold **`OK` + power on**, wait until flashing finishes, then delete the file.
+
+### Alternative: In-Camera Menu (`MENU → Wrench (Setup) → Firmware`, `OL_SALES/`)
+
+The menu updater is executed by the running `0x0100` firmware (`FIRMUP_SRV`). It requires `model` to match the currently running firmware (`1440` on stock `E144`, `1480` once running `E148`) and a filename/header version at least `0.1` higher than the installed version. For example, to update an already-flashed `E148 1.1` camera via the menu:
+
+```bash
+python3 scripts/build_om5fake2.py --model 1480 --ver 1400 --only-0100-0106
+# Copy build/E1481400.BIN to OL_SALES/E1481400.BIN and run MENU → Wrench (Setup) → Firmware
+```
 
 ## Documentation
 

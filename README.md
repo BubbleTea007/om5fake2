@@ -60,15 +60,15 @@
 
 ## 快速开始
 
-### 1. 构建纯净正式版固件（默认无诊断日志）
+### 1. 构建纯净正式版固件（默认无诊断日志，保留原厂 `1.1` 版本号）
 
-- **首次从原厂 OM-5 Mk1 (`E144`) 刷入**（生成 4 块完整包 `build/E1441300.BIN`，不含 `0x010e`）：
+- **完整 4 块构建（推荐，默认 `--model 1440 --ver 1100`）**：生成 `build/E1441100.BIN`，省略 `0x010e`，机身菜单与 EXIF 保持干净的原厂 `Version 1.1`：
   ```bash
-  python3 scripts/build_om5fake2.py --model 1440 --ver 1300
+  python3 scripts/build_om5fake2.py
   ```
-- **已刷入 `E148` 后的增量更新**（如仅更新 `0x0100` + `0x0106`）：
+- **仅更新 `0x0100` + `0x0106`（走 Bootloader `DCOLYMP` 时仍无需递增版本号）**：
   ```bash
-  python3 scripts/build_om5fake2.py --model 1480 --ver 1400 --only-0100-0106
+  python3 scripts/build_om5fake2.py --only-0100-0106
   ```
 - 如需在后续研究中查看 ARM Linux 或无线子系统运行日志，可追加 `--diag`（默认关闭）。开启后会向 SD 卡写入非阻塞诊断日志：
   - `C:/ARMS99.TXT`：记录 `uname -a`、`lsmod`、固件目录列表与 `dmesg`
@@ -79,7 +79,7 @@
 ### 2. 离线容器与补丁校验
 
 ```bash
-python3 scripts/verify_container.py build/E1441300.BIN --expect-clean
+python3 scripts/verify_container.py build/E1441100.BIN --expect-clean
 ```
 
 会逐项校验容器结构、头尾一致、32 位校验和、保护区无重叠、`0x010e` 已省略、37 处 MN10300 补丁字节、`0x0106` SquashFS 头部与 203 个设备节点、4 个无线固件 SHA-256、2 个符号链接、`blebridge @ 0xa870` 补丁以及 `/etc/init.d/wifi` 语法。
@@ -98,21 +98,37 @@ node scripts/verify_emu.mjs \
 
 预期输出 `Result: 12/12 PASS`。
 
-## SD 卡部署与刷机注意事项
+## SD 卡部署、刷机与回退
 
-1. 将生成的 `.BIN` 放入 SD 卡的 `OL_SALES/` 目录（macOS 建议用 `cat` 重定向写入并清理 `._*` 扩展属性；Linux 可直接 `cp` 并执行 `sync`）：
+### 推荐方式：Bootloader 刷机（`OK` + 开机，`DCOLYMP/E1449999.BIN`）
+
+机内 `0x40000000` 处的 Bootloader 始终保持为未修改的 `E144` 原厂版本：它固定扫描 **`DCOLYMP/E144????.BIN`**，强制校验 **`model == 0x1440`**，但**不检查块头 `+16` 的版本号字段**（只对比块尾校验和与现有 Flash 内容，不同即刷写）。因此首次刷入、后续增量更新、以及回退原厂都可以统一走这条通道，**不需要递增小版本号**，机身也保持干净的 `Version 1.1`（更利于兼容 `omkit` `om5m2/fw1100`）。
+
+1. 将生成的 `build/E1441100.BIN` 写入 SD 卡的 `DCOLYMP/E1449999.BIN`（macOS 建议用 `cat` 重定向写入并清理 `._*` 扩展属性；Linux 可直接 `cp` 并执行 `sync`）：
    ```bash
-   cat build/E1441300.BIN > "/Volumes/SDCARD/OL_SALES/E1441300.BIN"
-   rm -f "/Volumes/SDCARD/OL_SALES/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
+   mkdir -p "/Volumes/SDCARD/DCOLYMP"
+   cat build/E1441100.BIN > "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
+   rm -f "/Volumes/SDCARD/DCOLYMP/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
    sync
-   xattr -l "/Volumes/SDCARD/OL_SALES/E1441300.BIN"   # macOS 上应为空
-   shasum -a 256 build/E1441300.BIN "/Volumes/SDCARD/OL_SALES/E1441300.BIN"
+   xattr -l "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"   # macOS 上应为空
+   shasum -a 256 build/E1441100.BIN "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    diskutil eject "/Volumes/SDCARD"
    ```
-2. **刷机入口**：如果卡内存在 `DCOLYMP/` 目录，按住 `OK` + 开机可能无法进入刷机模式，请直接通过 **`MENU → 扳手（设置）→ 固件`** 执行升级。
-3. **刷机过程表现**：开始刷写后前置指示灯会先常亮，随后持续闪烁较长时间（数分钟），属正常擦写过程，**切勿断电或拔电池**，等待机身自动完成/提示后再操作。
-4. 首次从 `E144` 升级为 `E148` 后，后续再做增量更新时需使用 `--model 1480` 并递增 `--ver`（如 `1400`、`1500`），且推荐始终使用 `--only-0100-0106`。
-5. **回退原厂 OM-5 Mk1 (`E144`) 原则**：刷入 `E148`（如 `model=1480, ver=1300`）后，直接将官方 `E144 v1.2`（`model=1440, ver=1200`）放入 SD 卡不会被识别。如需回退，需将官方 `E144 v1.2` 的 `0x0100` / `0x0101` / `0x0106` / `0x0102`（仍省略 `0x010e`）以 `model=1480` 且高于当前版本的 `0x0100` `ver`（如 `1900`）重新封装、校验保护区与校验和后，通过 `MENU → 设置 → 固件` 刷入。
+2. **开始刷机**：关机状态下按住 **`OK`** 键并拨至 **ON** 开机。屏幕保持黑屏，前置指示灯先常亮（正在擦写），完成后转为持续闪烁——擦写期间**切勿断电、拔电池或拔卡**。完成后正常关机再开机即可。
+3. **刷完务必删除 `DCOLYMP/E1449999.BIN`**，避免之后按住 `OK` 开机时再次触发刷机。
+
+### 一键回退原厂 OM-5 Mk1 (`E144 v1.2`)
+
+将**未修改**的官方 `OLY_E_144_1200_0000_0000.BIN` 直接复制到 SD 卡的 **`DCOLYMP/E1449999.BIN`**（无需修改 `model` / `ver` 或重新打包），按住 **`OK` + 开机**等待刷写完成，随后删除该文件即可恢复原厂。
+
+### 备选方式：机内菜单升级（`MENU → 扳手（设置）→ 固件`，`OL_SALES/`）
+
+菜单升级由当前运行的主固件 `0x0100`（`FIRMUP_SRV`）执行，要求 `model` 与当前运行固件一致（原厂 `E144` 上为 `1440`，已刷入 `E148` 后为 `1480`），且文件名与版本号高于机内当前版本至少 `0.1`。例如在已刷入 `E148 1.1` 的机身上通过菜单更新：
+
+```bash
+python3 scripts/build_om5fake2.py --model 1480 --ver 1400 --only-0100-0106
+# 放入 SD 卡的 OL_SALES/E1481400.BIN，通过 MENU → 扳手（设置）→ 固件 执行
+```
 
 ## 文档导航
 
