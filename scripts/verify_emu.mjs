@@ -248,6 +248,12 @@ check('res_loader read real E144 SOUND.BIN at 0x463c0000', soundReads463c > 0, `
 check('Zero reads at old E148 sound addr 0x46620000', soundReads4662 === 0, `soundReads4662=${soundReads4662}`);
 check('All 0x0102 reads < 0x46360000', max0102ReadEnd < 0x46360000, `max0102ReadEnd=0x${max0102ReadEnd.toString(16)}`);
 log(`  IOEXP log (${ioexpLog.length} ops): ${JSON.stringify(ioexpLog)}`);
+const lastIoexp = ioexpLog.at(-1);
+check(
+  'IOEXP power:off writes INTEN(0x08)=0x02 (USB only, matches E144)',
+  JSON.stringify(lastIoexp) === JSON.stringify(['W', '0xe', '0x8', '0x2']),
+  `last=${JSON.stringify(lastIoexp ?? null)}`
+);
 
 const passed = results.filter((r) => r.pass).length;
 log(`\nResult: ${passed}/${results.length} PASS`);

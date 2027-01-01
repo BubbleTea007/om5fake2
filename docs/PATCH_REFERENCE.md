@@ -67,7 +67,7 @@ RAM 基址：`BASE_RAM = 0x60021020`，文件偏移：`offset = va - BASE_RAM`�
 |---|---:|---:|---:|---|
 | `wifi_clk7_noop` | `0x61429def` | `0x1408dcf` | 24 B | 跳过 `clk7` 控制，余字节填 `0xcb` NOP |
 | `wifi_pwr_on` | `0x61429e1b` | `0x1408dfb` | 150 B | `E144` 上电顺序 + 保留 `E148` `SDIF2` 时钟 68 / 复位 10 / 引脚 168..173 |
-| `wifi_pwr_off` | `0x61429edb` | `0x1408ebb` | 159 B | `E144` 下电顺序 + `SDIF2` 复位/关时钟 |
+| `wifi_pwr_off` | `0x61429edb` | `0x1408ebb` | 161 B | `E144` 下电顺序 + `SDIF2` 引脚复用/下拉清零（`0x9b8018d0..1970`、`0x9b8018cc..196c`）+ 复位/关时钟 |
 | `bt_on_skip_v18w` | `0x61429fef` | `0x1408fcf` | 13 B | 跳过 `V18W` 置高（填 `0xcb` NOP） |
 | `bt_off_skip_v18w` | `0x6142a02c` | `0x140900c` | 12 B | 跳过 `V18W` 拉低（填 `0xcb` NOP） |
 | `bt_off_rev_cmp2` | `0x6142a04d` | `0x140902d` | 2 B | `a003` → `a002` |
@@ -86,7 +86,7 @@ RAM 基址：`BASE_RAM = 0x60021020`，文件偏移：`offset = va - BASE_RAM`�
 | `ioexp_async_read` | `0x6006edbc` | `0x4dd9c` | 14 B | 异步读取 `0x10`/`0x11` |
 | `ioexp_write_gpo` | `0x6006ee0a` | `0x4ddea` | 55 B | 写 `GPO(0x11)`（保留 bit0/1） |
 | `ioexp_input_irq` | `0x6006ef41` | `0x4df21` | 13 B | 中断读取 `GPI(0x10)` |
-| `ioexp_sleep_inten` | `0x6006ecc0` | `0x4dca0` | 73 B | 休眠写 `INTEN(0x08)=0x03` |
+| `ioexp_sleep_inten` | `0x6006ecc0` | `0x4dca0` | 75 B | 遍历 `wake_list`（`0x1223` FnLever → bit 0，`0x0400` USB → bit 1）写 `INTEN(0x08)`（关机 `0x02`、休眠 `0x03`，对齐 `E144 0x6006dde3`） |
 
 完整逐字节定义以 [scripts/build_om5fake2.py](../scripts/build_om5fake2.py) 中的 `E148_MAIN_PATCHES` 为准。
 

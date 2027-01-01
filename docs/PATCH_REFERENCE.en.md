@@ -67,7 +67,7 @@ Compressed ranges (never touched): `[0x825fe0, 0xc87000)`, `[0xc9d7e0, 0x1284000
 |---|---:|---:|---:|---|
 | `wifi_clk7_noop` | `0x61429def` | `0x1408dcf` | 24 B | Skip `clk7` control, pad remaining bytes with `0xcb` NOP |
 | `wifi_pwr_on` | `0x61429e1b` | `0x1408dfb` | 150 B | `E144` power-on order + retain `E148` `SDIF2` clock 68 / reset 10 / pinmux 168..173 |
-| `wifi_pwr_off` | `0x61429edb` | `0x1408ebb` | 159 B | `E144` power-off order + `SDIF2` reset/clock gate |
+| `wifi_pwr_off` | `0x61429edb` | `0x1408ebb` | 161 B | `E144` power-off order + `SDIF2` pinmux/pull-down clears (`0x9b8018d0..1970`, `0x9b8018cc..196c`) + reset/clock gate |
 | `bt_on_skip_v18w` | `0x61429fef` | `0x1408fcf` | 13 B | Skip asserting `V18W` (`0xcb` NOPs) |
 | `bt_off_skip_v18w` | `0x6142a02c` | `0x140900c` | 12 B | Skip deasserting `V18W` (`0xcb` NOPs) |
 | `bt_off_rev_cmp2` | `0x6142a04d` | `0x140902d` | 2 B | `a003` → `a002` |
@@ -86,7 +86,7 @@ Compressed ranges (never touched): `[0x825fe0, 0xc87000)`, `[0xc9d7e0, 0x1284000
 | `ioexp_async_read` | `0x6006edbc` | `0x4dd9c` | 14 B | Async read `0x10`/`0x11` |
 | `ioexp_write_gpo` | `0x6006ee0a` | `0x4ddea` | 55 B | Write `GPO(0x11)` (preserving bit0/1) |
 | `ioexp_input_irq` | `0x6006ef41` | `0x4df21` | 13 B | IRQ read `GPI(0x10)` |
-| `ioexp_sleep_inten` | `0x6006ecc0` | `0x4dca0` | 73 B | Sleep write `INTEN(0x08)=0x03` |
+| `ioexp_sleep_inten` | `0x6006ecc0` | `0x4dca0` | 75 B | Scan `wake_list` (`0x1223` FnLever → bit 0, `0x0400` USB → bit 1) to write `INTEN(0x08)` (`0x02` on power-off, `0x03` on sleep; matches `E144 0x6006dde3`) |
 
 For exact byte sequences, see `E148_MAIN_PATCHES` in [scripts/build_om5fake2.py](../scripts/build_om5fake2.py).
 
