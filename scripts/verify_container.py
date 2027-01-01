@@ -121,7 +121,9 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
         print(f"  [PASS] 0x0106 blebridge @ 0x{b.BLEBRIDGE_PATCH_OFF:x}: {got_ble.hex()} (cmp r3, #49; ble)")
 
         if has_wifi_5g:
-            wl_txt = (ext_p / "usr/bin/wl_test").read_text("utf-8")
+            wl_path = ext_p / "usr/bin/wl_test"
+            subprocess.run(["sh", "-n", str(wl_path)], check=True)
+            wl_txt = wl_path.read_text("utf-8")
             assert wl_txt.startswith("#!/bin/sh\n"), "wl_test 5GHz wrapper is not a shell script"
             for needle in (
                 "ch_sel)",
@@ -130,21 +132,21 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
                 "!/Restricted/",
                 "!/Passive/",
                 "(36|40|44|48)",
-                "wl scan -c",
-                "wl scanresults",
                 "5g chosen:",
-                "exec /usr/bin/wl_test.orig ch_sel",
                 'exit "$CHOSEN"',
+                "exit 11",
+                'exec /usr/bin/wl_test.orig "$@"',
             ):
-                assert needle in wl_txt, f"wl_test 5GHz dynamic wrapper missing {needle!r}"
-            assert not re.search(r"^\s*exit\s+\d+\s*$", wl_txt, re.M), (
-                "wl_test wrapper still hardcodes a numeric exit channel"
+                assert needle in wl_txt, f"wl_test 5GHz wrapper missing {needle!r}"
+            wl_code = "\n".join(ln for ln in wl_txt.splitlines() if not ln.lstrip().startswith("#"))
+            assert "wl scanresults" not in wl_code and "wl scan" not in wl_code, (
+                "wl_test wrapper must not call wl scan/scanresults (brcmfmac dcmd overflow)"
             )
             orig_hdr = (ext_p / "usr/bin/wl_test.orig").read_bytes()[:4]
             assert orig_hdr == b"\x7fELF", "wl_test.orig is not an ELF binary"
             print(
-                "  [PASS] 0x0106 Wi-Fi 5GHz unlock: wl_test ch_sel auto-selects least-crowded active "
-                "36/40/44/48 (VHT80 center idx 42) with 2.4GHz wl_test.orig fallback"
+                "  [PASS] 0x0106 Wi-Fi 5GHz unlock: wl_test ch_sel picks first active 36/40/44/48 "
+                "(VHT80 seg0=42) via wl chan_info with direct 2.4GHz ch 11 fallback"
             )
             isc_bytes = (ext_p / "usr/bin/isc_olnet").read_bytes()
             for p in b.ISC_OLNET_COUNTRY_PATCHES:
@@ -161,6 +163,10 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
         wifi_txt = wifi_p.read_text("utf-8")
         s99_txt = (ext_p / "etc/init.d/S99oly").read_text("utf-8")
         assert f'HCD_FILE="/lib/firmware/{b.HCD_E144_NAME}"' in wifi_txt, "HCD_FILE not updated in /etc/init.d/wifi"
+        assert "#\tmodprobe mn-sdmmc\n" in wifi_txt and "\n\tmodprobe mn-sdmmc\n" not in wifi_txt, (
+            "Expected 'modprobe mn-sdmmc' to be commented out in /etc/init.d/wifi"
+        )
+        print("  [PASS] 0x0106 /etc/init.d/wifi defers mn-sdmmc loading to isc_olnet")
         has_diag = (
             ("ARMS99.TXT" in s99_txt)
             or ("ARMBOOT.TXT" in wifi_txt)

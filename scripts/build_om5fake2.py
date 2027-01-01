@@ -86,56 +86,39 @@ WIFI_5G_VHT_CENTER_SEG0_IDX = 42
 
 
 def build_wl_test_5g_script(debug: bool = False) -> bytes:
-    """Wi-Fi 5 GHz auto-channel helper with 2.4 GHz fallback.
+    """Wi-Fi 5 GHz channel helper with fast 2.4 GHz fallback.
 
     isc_olnet's ol_wifi_start() calls `/usr/bin/wl_test ch_sel` when the main
     firmware supplies channel=0, then uses its process exit status as the AP
-    channel. Stock wl_test only picks among 2.4 GHz channels 1/6/11. Here we:
+    channel. All non-DFS UNII-1 channels (36/40/44/48) share the same 80 MHz
+    VHT80 block (seg0=42), and `wl scanresults` fails on E148's brcmfmac with
+    `oversize return buffer 130048` (even stock wl_test.orig gets an empty
+    scan file and always exits 11). Here we:
       1. bring wlan0 down/up;
-      2. ask `wl chan_info` for active (not Restricted/Passive) 5 GHz channels
-         among 36/40/44/48;
-      3. scan those channels and pick the least crowded one;
-      4. only if no usable/active 5 GHz channel is available (or the scan fails),
-         fall back to the stock /usr/bin/wl_test.orig ch_sel (2.4 GHz 1/6/11).
-    Returns the chosen channel via the process exit status, as isc_olnet expects.
+      2. ask `wl chan_info` for the first active (A Band, not Restricted/Passive)
+         5 GHz channel among 36/40/44/48 and exit with it immediately;
+      3. if no active 5 GHz channel is available, fall back directly to 2.4 GHz
+         channel 11 (matching stock E148 without wasting ~2 s on wl scanresults).
     """
     log_def = 'log() { echo "$*" >> /tmp/wl_test.log; }' if debug else 'log() { :; }'
     return (
         "#!/bin/sh\n"
-        "# Wi-Fi 5GHz auto-channel wrapper: ch_sel exit status is the AP channel.\n"
-        "# Prefer active non-DFS 5GHz channels 36/40/44/48, else fall back to stock 2.4GHz ch_sel.\n"
+        "# Wi-Fi 5GHz channel wrapper: ch_sel exit status is the AP channel.\n"
+        "# Pick the first active non-DFS 5GHz channel in 36/40/44/48 (same VHT80 seg0=42 block),\n"
+        "# else fall back directly to 2.4GHz channel 11 (avoiding wl scanresults dcmd overflow).\n"
         f"{log_def}\n"
         "case \"$1\" in\n"
         "  ch_sel)\n"
-        "    log \"ch_sel: probing 5GHz channels 36/40/44/48\"\n"
+        "    log \"ch_sel: probing active 5GHz channels 36/40/44/48\"\n"
         "    /usr/bin/wl down >/dev/null 2>&1\n"
         "    /usr/bin/wl up >/dev/null 2>&1\n"
-        "    CANDS=$(/usr/bin/wl chan_info 2>/dev/null | awk '/^Channel[ \\t]+(36|40|44|48)[ \\t]/ && /A Band/ && !/Restricted/ && !/Passive/ {print $2}' | tr '\\n' ' ')\n"
-        "    log \"5g active candidates: $CANDS\"\n"
-        "    if [ -n \"$CANDS\" ]; then\n"
-        "      CH_LIST=$(echo $CANDS | tr ' ' ',')\n"
-        "      log \"5g scan -c $CH_LIST\"\n"
-        "      if /usr/bin/wl scan -c \"$CH_LIST\" >/dev/null 2>&1; then\n"
-        "        sleep 1\n"
-        "        /usr/bin/wl scanresults > /tmp/wl_scanresults 2>/dev/null\n"
-        "        CHOSEN=\"\"\n"
-        "        BEST_N=\"\"\n"
-        "        for ch in $CANDS; do\n"
-        "          cnt=$(awk -v ch=\"$ch\" '/Channel:/ { line=$0; sub(/^.*Channel:[ \\t]*/, \"\", line); sub(/[^0-9].*$/, \"\", line); if (line == ch) n++ } END { print n+0 }' /tmp/wl_scanresults)\n"
-        "          log \"5g ch $ch: $cnt AP(s)\"\n"
-        "          if [ -z \"$BEST_N\" ] || [ \"$cnt\" -lt \"$BEST_N\" ]; then\n"
-        "            BEST_N=$cnt\n"
-        "            CHOSEN=$ch\n"
-        "          fi\n"
-        "        done\n"
-        "        if [ -n \"$CHOSEN\" ]; then\n"
-        "          log \"5g chosen: $CHOSEN\"\n"
-        "          exit \"$CHOSEN\"\n"
-        "        fi\n"
-        "      fi\n"
+        "    CHOSEN=$(/usr/bin/wl chan_info 2>/dev/null | awk '/^Channel[ \\t]+(36|40|44|48)[ \\t]/ && /A Band/ && !/Restricted/ && !/Passive/ {print $2; exit}')\n"
+        "    if [ -n \"$CHOSEN\" ]; then\n"
+        "      log \"5g chosen: $CHOSEN\"\n"
+        "      exit \"$CHOSEN\"\n"
         "    fi\n"
-        "    log \"fallback to 2.4GHz wl_test.orig ch_sel\"\n"
-        "    exec /usr/bin/wl_test.orig ch_sel\n"
+        "    log \"fallback to 2.4GHz channel 11\"\n"
+        "    exit 11\n"
         "    ;;\n"
         "  *)\n"
         "    exec /usr/bin/wl_test.orig \"$@\"\n"
@@ -673,13 +656,22 @@ def patch_e148_data(
         else:
             s99_sh_sha = sha256(s99_sh.read_bytes())
 
-        # 4b. Update /etc/init.d/wifi HCD_FILE -> BCM4345C0 (clean mode adds NO diagnostic logging)
+        # 4b. Update /etc/init.d/wifi HCD_FILE -> BCM4345C0 and defer mn-sdmmc loading to isc_olnet
+        # (clean mode adds NO diagnostic logging). Because E144 wifi_pwr_on leaves WL_REG_ON low at
+        # boot until WL_ON, preloading mn-sdmmc here causes isc_olnet's Load_FMAC_Module
+        # (insmod mn-sdmmc.ko) to fail silently with -EEXIST on the first Wi-Fi connection, timing
+        # out for ~22 s with get_mac - 19 until Unload_FMAC_Module runs /sbin/rmmod mn-sdmmc.
+        # Deferring it to isc_olnet matches stock /etc/init.d/S99oly (#\tmodprobe mn-sdmmc).
         wifi_sh = root_dir / "etc" / "init.d" / "wifi"
         wifi_txt = wifi_sh.read_text("utf-8").replace("\r\n", "\n")
         old_line = f'HCD_FILE="/lib/firmware/{HCD_E148_NAME}"'
         new_line = f'HCD_FILE="/lib/firmware/{HCD_E144_NAME}"'
         assert old_line in wifi_txt, "Expected HCD_FILE line not found in /etc/init.d/wifi"
         wifi_txt_new = wifi_txt.replace(old_line, new_line, 1)
+        old_sdmmc = "\tmodprobe mn-sdmmc\n"
+        new_sdmmc = "#\tmodprobe mn-sdmmc\n"
+        assert old_sdmmc in wifi_txt_new, "Expected 'modprobe mn-sdmmc' line not found in /etc/init.d/wifi"
+        wifi_txt_new = wifi_txt_new.replace(old_sdmmc, new_sdmmc, 1)
         if enable_diag:
             old_ble = "\t/usr/bin/blebridge &\n"
             new_ble = "\t/usr/bin/blebridge > /tmp/ble.log 2>&1 &\n"
@@ -738,14 +730,14 @@ def patch_e148_data(
                 "mode": "auto-5g-with-2.4g-fallback",
                 "preferred_5g_channels": list(WIFI_5G_SCAN_CHANNELS),
                 "vht_center_seg0_idx": WIFI_5G_VHT_CENTER_SEG0_IDX,
-                "fallback_2g": "/usr/bin/wl_test.orig ch_sel (chan 1/6/11)",
+                "fallback_2g": "direct exit 11 (matches stock E148 brcmfmac behavior)",
                 "wl_test_script_sha256": sha256(wl_script),
                 "wl_test_orig": "/usr/bin/wl_test.orig",
                 "isc_olnet_sha256": sha256(bytes(isc_buf)),
                 "isc_olnet_patches": isc_patches,
                 "nvram_ccode_forced": "JP",
                 "nvram_regrev_forced": 0,
-                "note": "wl_test ch_sel selects least-crowded active 5GHz channel among 36/40/44/48 (2.4GHz fallback via wl_test.orig); isc_olnet NVRAM ccode/regrev forced to JP/0; isc_olnet then uses its stock hw_mode=a + ieee80211ac=1 + VHT80 hostapd path",
+                "note": "wl_test ch_sel picks the first active non-DFS 5GHz channel among 36/40/44/48 (same VHT80 seg0=42 block) via wl chan_info, falling back directly to 2.4GHz ch 11 without invoking wl scanresults; isc_olnet NVRAM ccode/regrev forced to JP/0",
             }
 
         # 5. Replace E148 CYW4343A2 .hcd with relative symlink to BCM4345C0 .hcd for /usr/bin/blebridge
@@ -945,8 +937,8 @@ def main():
         action="store_true",
         help=(
             "Enable optional firmware enhancements (off by default). Currently: Wi-Fi 5GHz unlock - replace "
-            "/usr/bin/wl_test with a ch_sel wrapper that prefers the least-crowded active non-DFS 5GHz channel "
-            "among 36/40/44/48 and falls back to the stock 2.4GHz chooser; also forces isc_olnet NVRAM "
+            "/usr/bin/wl_test with a ch_sel wrapper that picks the first active non-DFS 5GHz channel "
+            "among 36/40/44/48 via wl chan_info (falling back directly to 2.4GHz ch 11); also forces isc_olnet NVRAM "
             "ccode/regrev to JP/0. Patches 0x0106 only. Future firmware enhancements belong under this flag."
         ),
     )
