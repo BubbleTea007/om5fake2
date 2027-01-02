@@ -2,175 +2,203 @@
 
 [中文](README.md) | **English**
 
-Reproducible minimal-diff patching scripts and technical documentation for porting official **OM-5 Mark II (`E148` v1.1)** firmware onto **OM-5 Mark I (`E144`)** hardware.
+Run official **OM-5 Mark II (`E148` v1.1)** firmware on **OM-5 Mark I (`E144`)** hardware via minimal-diff patching, while keeping `E144`'s stock Bootloader, calibration NVRAM, and `SOUND.BIN` untouched so one-step rollback always works.
 
-Retains the `E148` main firmware code, `Linux 5.10.197` kernel, `brcmfmac v5.15.58` driver, and user-space applications, with the following adaptations and optional enhancement:
+## What Do You Get?
 
-- **Flash `SOUND.BIN` window alignment** (18 `0x0100` relocations + `0x0102` trailing-zero trim)
-- **Accelerometer adaptation** (`LSM6DSO/DSV 0x70` → `LSM6DS3/L 0x6a`, 4 sites)
-- **Wi-Fi/BT power & `SDIF2` adaptation** (6 sites)
-- **IO expander `PER_IOEXP` driver replacement** (`TCA6408A 0x40` → `BU18508 0x1C`, 9 sites)
-- **ARM Linux `0x0106` SquashFS wireless firmware replacement & deferred `mn-sdmmc`** (Infineon `cyfmac43455-sdio` + stock `E144` NVRAM/`.hcd` + 2 symlinks + `/etc/init.d/wifi`)
-- **Bluetooth `usr/bin/blebridge` timeout patch** (4 bytes)
-- **Optional `--enhanced` (off by default)**: Embeds the **OMKit (`om5m2/fw1100` release)** SD-card extension loader in `0x0100` (4 sites, 363 B; `0x0106` stays clean), enabling `LIVEND`, `FILMLOOK`, `CREATPRF`, and the included `WIFI5G.OMX` (RAM-only Wi-Fi 5 GHz / 802.11ac VHT80 unlock) and `SHUTTER.OMX` (RAM-only mechanical sequential up to `10 fps`, ProCap L all-lens, and ProCap pre-shutter up to `32` frames)
+Pick a path below — **building the firmware requires no cross-compiler and no external repos**:
 
-## Real-Hardware Verification Status
+| Path | What you get | Extra dependencies |
+|---|---|---|
+| **A. Clean base build** (default) | Full `E148` v1.1 OS, `SOUND.BIN`, level/acc, first-connect Wi-Fi, Bluetooth, and **native FL-LM3 hot-shoe flash** (`CP` defaults to the `+/-` exposure comp. key) | Python 3.8+ and `squashfs-tools >= 4.5` only |
+| **B. `--enhanced` + extensions** (optional) | Everything above, plus SD-card loading of [necrostaz/omkit](https://github.com/necrostaz/omkit) (`LIVEND`, `FILMLOOK`, `CREATPRF`) and this repo's unified RAM-only **`SUPEROM5.OMX`** extension:<br>• Wi-Fi 5 GHz / 802.11ac VHT80<br>• Mechanical `10 fps`, ProCap L all-lens, `32`-frame pre-shutter<br>• `1/320 s` X-Sync, `±5.0 EV` FEC, Focus Stacking all-lens (8 shots) | Building `--enhanced` firmware still needs **no extra deps**;<br>Running plugins needs the OMKit `om5m2/fw1100` card bundle;<br>Building `SUPEROM5.OMX` needs an OMKit checkout + `mn10300-elf` toolchain |
 
-Verified on real **OM-5 Mark I (`E144`)** hardware:
+### Verification Status (Real OM-5 Mark I Hardware)
 
 | Area | Status |
 |---|---|
-| Boot / Menus / Shooting / Power-off (`CP` defaults to `+/-` exposure comp. key) | ✅ Working |
-| Accelerometer (`LSM6DS3/L 0x6a`) & Sound (`SOUND.BIN`) | ✅ Working |
-| Wi-Fi (first connect after cold boot, OI.Share control & full-size download) | ✅ Working |
-| Wi-Fi 5 GHz / VHT80 (`WIFI5G.OMX`, E144 only) | ✅ Working (802.11ac / `433.3 Mbps` PHY) |
-| Shutter & ProCap (`SHUTTER.OMX`: mechanical `10 fps` / ProCap L all-lens / `32`-frame pre-shutter + card-removed fallback) | ✅ Working |
-| OMKit loader (`--enhanced`) + `CREATPRF`/`FILMLOOK`/`LIVEND` | ✅ Working (`ND32`/`ND64` and `FILMLOOK` verified on camera) |
-| Bluetooth discovery / pairing / disconnect | ✅ Working |
+| Boot / Menus / Shooting / Power-off / Acc / `SOUND.BIN` / BT / first-connect Wi-Fi & full-size download | ✅ Verified on hardware |
+| FL-LM3 body-powered flash (`pin 103/104` output enable built into base) | ✅ Verified on hardware |
+| OMKit loader (`--enhanced`) + `CREATPRF` / `FILMLOOK` / `LIVEND` (ND32/ND64) | ✅ Verified on hardware |
+| `SUPEROM5.OMX`: Wi-Fi 5 GHz VHT80 (`433.3 Mbps` PHY), mechanical `10 fps`, ProCap L all-lens, `32`-frame pre-shutter | ✅ Verified on hardware |
+| `SUPEROM5.OMX`: `1/320 s` X-Sync, `±5.0 EV` FEC, Focus Stacking all-lens (8 shots) | ✅ Verified on hardware |
 
-## ⚠️ Disclaimer & Safety Redlines
+## ⚠️ Safety Redlines
 
-1. **This repository contains no official firmware, proprietary binaries, or personal backups.** Obtain them legally on your own.
-2. **Flashing carries bricking risk.** Always back up your camera's `BL_NVRAM.BIN` and `SOUND.BIN` beforehand.
-3. Build and verification scripts strictly enforce these boundaries:
+1. **No official firmware, proprietary binaries, or personal backups are included.** Obtain them legally on your own.
+2. **Flashing carries bricking risk.** Back up your camera's `BL_NVRAM.BIN` and `SOUND.BIN` first.
+3. Build and verification scripts enforce these boundaries:
    - **Never modify or overwrite** `0x40000000..0x40780000` (Bootloader + F1/F2 + NVRAM)
    - **Never modify or overwrite** `0x463c0000..0x469e0000` (on-camera `SOUND.BIN`)
    - **Always omit `0x010e`** (preserve stock `E144`)
 
-## Environment & Inputs
+---
 
-### Tool Dependencies
-- Python 3.8+ (standard library only)
-- `squashfs-tools >= 4.5` (`unsquashfs`, `mksquashfs`, with `-pseudo-override` and LZO; `brew install squashfs` on macOS)
-- POSIX `sh`
-- (Optional) Node.js and `om-emu`
+## Path A: Build & Flash Firmware (No OMKit / No Compiler)
 
-### Input Files & SHA-256
+### Step 1: Install host tools & place the 4 required inputs
 
-| File | Default Path | SHA-256 |
+Install tools:
+- **macOS**: `brew install squashfs` (Python 3.8+ uses standard library only)
+- **Ubuntu / Debian / WSL2**: `sudo apt install squashfs-tools python3`
+
+Requires `squashfs-tools >= 4.5` (with `-pseudo-override` and LZO support).
+
+Place the 4 required files at their default paths:
+
+```text
+om5fake2/
+├── firmware/
+│   ├── OLY_E_148_1100_0000_0000.BIN
+│   └── OLY_E_144_1200_0000_0000.BIN
+└── third_party/
+    └── ifx_v5.15.58_2023_0901/
+        ├── cyfmac43455-sdio.bin
+        └── cyfmac43455-sdio.clm_blob
+```
+
+| File | Source | SHA-256 |
 |---|---|---|
-| Official OM-5 Mk2 firmware v1.1 | `firmware/OLY_E_148_1100_0000_0000.BIN` | `9de5d77e1d290fa2ed4ebc7d75cee0ed490befbc89566722467d1d421d66d637` |
-| Official OM-5 Mk1 firmware v1.2 | `firmware/OLY_E_144_1200_0000_0000.BIN` | `a0c91f3ac7caaf0925b2af609e711183cf3b5982b3333224bcef26c0c5943d11` |
-| Infineon `cyfmac43455-sdio.bin` (`release-v5.15.58-2023_0901`) | `third_party/ifx_v5.15.58_2023_0901/cyfmac43455-sdio.bin` | `d608f866582519c0a28d86db43040f4f1b98dd1d153e72e9752586546b4a36c3` |
-| Infineon `cyfmac43455-sdio.clm_blob` (`release-v5.15.58-2023_0901`) | `third_party/ifx_v5.15.58_2023_0901/cyfmac43455-sdio.clm_blob` | `c45b8bca36686d00e816bb8983fe6b4c054952dfcca117ba3adb6056a7d8b577` |
+| `OLY_E_148_1100_0000_0000.BIN` | Official OM-5 Mark II firmware v1.1 | `9de5d77e1d290fa2ed4ebc7d75cee0ed490befbc89566722467d1d421d66d637` |
+| `OLY_E_144_1200_0000_0000.BIN` | Official OM-5 Mark I firmware v1.2 | `a0c91f3ac7caaf0925b2af609e711183cf3b5982b3333224bcef26c0c5943d11` |
+| `cyfmac43455-sdio.bin` | [Infineon/ifx-linux-firmware@release-v5.15.58-2023_0901](https://github.com/Infineon/ifx-linux-firmware/blob/release-v5.15.58-2023_0901/firmware/cyfmac43455-sdio.bin) | `d608f866582519c0a28d86db43040f4f1b98dd1d153e72e9752586546b4a36c3` |
+| `cyfmac43455-sdio.clm_blob` | [Infineon/ifx-linux-firmware@release-v5.15.58-2023_0901](https://github.com/Infineon/ifx-linux-firmware/blob/release-v5.15.58-2023_0901/firmware/cyfmac43455-sdio.clm_blob) | `c45b8bca36686d00e816bb8983fe6b4c054952dfcca117ba3adb6056a7d8b577` |
 
-> `cyfmac43455-sdio.txt` and `BCM4345C0_003.001.025.0144.0266.hcd` are extracted and verified automatically from the provided stock `E144` firmware initrd during build.
+> `cyfmac43455-sdio.txt` (RF calibration) and `BCM4345C0_003.001.025.0144.0266.hcd` (BT firmware) are automatically extracted from the stock `E144` firmware during build. Override default paths with `--e148`, `--e144`, `--ifx-dir`, and `--out-dir`.
 
-## Quick Start
+### Step 2: Build & offline verify
 
-### 1. Build Firmware
-
-Defaults produce a clean release build (no diagnostic logging, `--enhanced` off, `--model 1440`, `--file-ver 9999`) with internal `0x0100 ver` locked to `0x1100` (`Version 1.1`):
+**Choose one** (both output `build/E1449999.BIN` with internal version locked to `1.1`):
 
 ```bash
-# Full 4-block build (recommended; outputs build/E1449999.BIN)
+# Option 1: Clean base build (no OMKit loader)
 python3 scripts/build_om5fake2.py
-
-# Update only 0x0100 + 0x0106
-python3 scripts/build_om5fake2.py --only-0100-0106
-
-# Enable optional enhancement (OMKit om5m2/fw1100 loader; 0x0106 stays clean)
-python3 scripts/build_om5fake2.py --enhanced
-
-# Inject ARM Linux / wireless diagnostic logging (C:/ARMS99.TXT & C:/ARMBOOT.TXT)
-python3 scripts/build_om5fake2.py --diag
-```
-
-Custom paths: `--e148`, `--e144`, `--ifx-dir`, `--out-dir`.
-
-#### Optional: Build `WIFI5G.OMX` / `SHUTTER.OMX` Extensions (RAM-Only)
-
-Requires the `mn10300-elf` toolchain, Python 3.10+, and an OMKit source checkout:
-
-```bash
-make -C extensions/wifi5g \
-  OMKIT_DIR=/path/to/omkit \
-  TC=/path/to/mn10300/bin/mn10300-elf- \
-  PYTHON=python3.13
-
-make -C extensions/shutter \
-  OMKIT_DIR=/path/to/omkit \
-  TC=/path/to/mn10300/bin/mn10300-elf- \
-  PYTHON=python3.13
-```
-
-Copy the resulting `WIFI5G.OMX` and `SHUTTER.OMX` files to `OMKIT/EXT/` on the SD card and add to `OMKIT/OMKIT.INI`:
-
-```ini
-[extensions]
-WIFI5G = on
-SHUTTER = on
-
-[WIFI5G]
-ccode = JP
-channel = 36
-
-[SHUTTER]
-mech_fps = 10
-procap_all_lens = 1
-procap_pre = 32
-```
-
-### 2. Offline Verification
-
-```bash
-# Clean build
 python3 scripts/verify_container.py build/E1449999.BIN --expect-clean --expect-no-enhanced
-# --enhanced build (with OMKit loader)
+
+# Option 2: Recommended — with OMKit loader (0x0106 stays clean; identical to clean without an OMKit card)
+python3 scripts/build_om5fake2.py --enhanced
 python3 scripts/verify_container.py build/E1449999.BIN --expect-clean --expect-enhanced
 ```
 
-Expected output ends with `ALL CHECKS PASSED`.
+Only flash after seeing `ALL CHECKS PASSED`.
 
-### 3. (Optional) `om-emu` Regression
+### Step 3: Flash via Bootloader
 
-Requires a local `om-emu` checkout and a real `0x620000`-byte `E144` `SOUND.BIN` dump (skip if unavailable):
-
-```bash
-node scripts/verify_emu.mjs \
-  --om-emu /path/to/om-emu \
-  --fw-dir ./firmware \
-  --manifest ./build/build_manifest.json \
-  --sound /path/to/E144_SOUND.BIN
-```
-
-Expected output: `Result: 13/13 PASS`.
-
-## SD Card Deployment, Flashing & Rollback
-
-### Recommended: Bootloader Flashing (`DCOLYMP/E1449999.BIN`)
-
-1. Write to the SD card and remove macOS `._*` metadata (on Linux, use `cp` + `sync`):
+1. Copy `build/E1449999.BIN` to `DCOLYMP/E1449999.BIN` on your SD card and verify SHA-256 (on macOS, use `cat` redirection to avoid `._*` sidecar files; on Linux, use `cp` + `sync`):
    ```bash
    mkdir -p "/Volumes/SDCARD/DCOLYMP"
    cat build/E1449999.BIN > "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    rm -f "/Volumes/SDCARD/DCOLYMP/"._* "/Volumes/SDCARD/"._* 2>/dev/null || true
    sync
-   xattr -l "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    shasum -a 256 build/E1449999.BIN "/Volumes/SDCARD/DCOLYMP/E1449999.BIN"
    diskutil eject "/Volumes/SDCARD"
    ```
-2. With the camera off, hold **`OK`** and switch power **ON**. The screen stays blank while the front LED stays solid during write and blinks continuously when done (do not power off or remove the card), then power off and back on normally.
-3. **Delete `DCOLYMP/E1449999.BIN` after flashing.**
+2. With the camera off, hold **`OK`** and power **ON**: the screen stays blank, the front LED stays **solid while flashing is in progress** (do not power off or remove the card), and **blinks continuously once flashing is complete** — you can then power off and turn the camera back on normally.
+3. **Delete `DCOLYMP/E1449999.BIN` from the SD card after flashing.**
 
-### One-Step Rollback to Stock OM-5 Mk1 (`E144 v1.2`)
+### One-Step Rollback to Stock (`E144 v1.2`)
 
 Write unmodified `OLY_E_144_1200_0000_0000.BIN` to **`DCOLYMP/E1449999.BIN`**, hold **`OK` + power on** until finished, then delete the file.
 
-### Alternative: In-Camera Menu (`OL_SALES/E1489999.BIN`)
+### Updating Later via In-Camera Menu
 
-Once running `E148`, build with `--model 1480` and write to `OL_SALES/E1489999.BIN` (using the same `cat` redirection and `._*` cleanup), then run `MENU → Wrench (Setup) → Firmware`:
+Once running `om5fake2`, build with `--model 1480`, write to `OL_SALES/E1489999.BIN`, and run `MENU → Wrench (Setup) → Firmware`:
 
 ```bash
-python3 scripts/build_om5fake2.py --model 1480 --only-0100-0106
-# Or with optional enhancement:
 python3 scripts/build_om5fake2.py --model 1480 --enhanced
 ```
+
+---
+
+## Path B (Optional): Set Up OMKit & Build `SUPEROM5.OMX`
+
+> **Prerequisite**: Flash a `--enhanced` build from Path A first.  
+> **Why is an external OMKit checkout required?** `SUPEROM5.OMX` runs on OMKit's extension API and builds against OMKit's SDK headers, `om5m2/fw1100` linker symbols, and `mkmod.py` packer (this repository does not vendor OMKit).
+
+### Step 1: Install the OMKit card bundle
+
+Get the `om5m2/fw1100` release package from [necrostaz/omkit](https://github.com/necrostaz/omkit) and place `OMKIT/` at the root of your SD card.  
+*(That alone enables `LIVEND`, `FILMLOOK`, and `CREATPRF`; stop here if you don't need the extra unlocks below.)*
+
+### Step 2: Build `SUPEROM5.OMX` from source
+
+Recommended on **Linux or WSL2 (Debian/Ubuntu)** (skip step 2 below if you already have `mn10300-elf` installed):
+
+```bash
+# 1. Clone upstream OMKit next to om5fake2
+git clone https://github.com/necrostaz/omkit.git ../omkit
+
+# 2. One-time build of the mn10300-elf cross-toolchain (installs to ~/opt/mn10300)
+../omkit/toolchain/build-toolchain.sh
+
+# 3. Build SUPEROM5.OMX (output: build/ext/SUPEROM5.OMX)
+# Automatically resolves sibling ../omkit and ~/opt/mn10300/bin/mn10300-elf-
+make -C extensions/superom5
+
+# If stored elsewhere, pass absolute paths:
+# make -C extensions/superom5 OMKIT_DIR=/abs/path/to/omkit TC=/abs/path/to/mn10300/bin/mn10300-elf-
+```
+
+### Step 3: Deploy & configure `OMKIT/OMKIT.INI`
+
+Copy `build/ext/SUPEROM5.OMX` to `OMKIT/EXT/SUPEROM5.OMX` on the SD card and add the following to `OMKIT/OMKIT.INI` (booleans accept `on`/`off`/`yes`/`no`/`true`/`false`/`1`/`0`; removing the card or setting `SUPEROM5 = off` reverts everything to stock):
+
+```ini
+[extensions]
+SUPEROM5 = on
+
+[SUPEROM5]
+; Wi-Fi 5 GHz / 802.11ac VHT80 (E144 dual-band hardware only)
+wifi_5ghz = on
+wifi_country = JP
+wifi_channel = 36
+
+; Mechanical shutter & ProCap
+shutter_mech_fps = 10
+procap_all_lenses = on
+procap_pre_frames = 32
+
+; Flash & Focus Stacking
+flash_xsync_320 = on
+flash_comp_5ev = on
+flash_fllm3_power = off     ; off by default (built into latest base firmware; set on for older builds)
+focus_stack_all_lenses = on
+```
+
+| Key | Values | Default | Description |
+|---|---|---|---|
+| `wifi_5ghz` | `on` \| `off` | `on` | Master switch: overrides country code and AP channel to enable Wi-Fi 5 GHz / 802.11ac VHT80 (E144 dual-band hardware only); `off` stays stock |
+| `wifi_country` | 2 ASCII letters | `JP` | Overrides Wi-Fi country code (stock is restricted `XZ`), affecting allowed channels and regulatory limits; invalid values fall back to `JP` |
+| `wifi_channel` | `0` / `1..13` / `36` / `40` / `44` / `48` | `36` | Camera AP channel: `36/40/44/48` for 5 GHz non-DFS 80 MHz VHT80, `1..13` for 2.4 GHz, `0` for stock auto |
+| `shutter_mech_fps` | `6..10` | `10` | Mechanical sequential speed cap (fps; E144 factory rating is `10`); `6` stays stock, out-of-range values are clamped |
+| `procap_all_lenses` | `on` \| `off` | `on` | Removes the ProCap L PRO-lens whitelist so non-PRO and third-party electronic MFT lenses work |
+| `procap_pre_frames` | `14..32` | `32` | ProCap L/H pre-shutter frame cap (underlying queue holds 33 slots); `14` stays stock, out-of-range values are clamped |
+| `flash_xsync_320` | `on` \| `off` | `on` | Raises mechanical flash X-Sync ceiling from `1/250 s` to `1/320 s` and adds menu labels (RC wireless mode stays `1/250 s`) |
+| `flash_comp_5ev` | `on` \| `off` | `on` | Widens flash exposure compensation from `±3.0 EV` to `±5.0 EV` across 1/3, 1/2, and 1 EV steps and the UI guide table |
+| `flash_fllm3_power` | `on` \| `off` | `off` | Legacy base compatibility: restores FL-LM3 hot-shoe power pins (`pin 103/104`) to output mode at boot; automatically skips with no writes if already configured (keep `off` on latest base firmware) |
+| `focus_stack_all_lenses` | `on` \| `off` | `on` | Removes the Focus Stacking (8-shot) lens whitelist for all electronic MFT lenses (no-lens/dumb lenses stay disabled) |
+
+> All boolean keys use OMKit's `cfg_bool`, accepting `on`/`off`, `yes`/`no`, `true`/`false`, or `1`/`0`. Setting every key to its stock value installs zero hooks.
+
+---
+
+## Advanced Options & Testing
+
+- **Update `0x0100 + 0x0106` only**: `python3 scripts/build_om5fake2.py --only-0100-0106`
+- **Diagnostic logging**: add `--diag` (writes ARM Linux / wireless logs to `C:/ARMS99.TXT` and `C:/ARMBOOT.TXT`)
+- **(Optional) `om-emu` regression** (requires local `om-emu` and a real `0x620000`-byte `SOUND.BIN`; expects `14/14 PASS`):
+  ```bash
+  node scripts/verify_emu.mjs \
+    --om-emu /path/to/om-emu \
+    --fw-dir ./firmware \
+    --manifest ./build/build_manifest.json \
+    --sound /path/to/E144_SOUND.BIN
+  ```
 
 ## Documentation
 
 - [Technical Summary (`docs/TECHNICAL_SUMMARY.en.md`)](docs/TECHNICAL_SUMMARY.en.md) — Motivation, rationale, design trade-offs, and known limits for each change
-- [Patch Reference (`docs/PATCH_REFERENCE.en.md`)](docs/PATCH_REFERENCE.en.md) — Exact addresses, offsets, bytes, parameters, and SHA-256 checksums for each change
+- [Patch Reference (`docs/PATCH_REFERENCE.en.md`)](docs/PATCH_REFERENCE.en.md) — Exact addresses, offsets, bytes, parameters, and SHA-256 checksums
 
 ## License
 

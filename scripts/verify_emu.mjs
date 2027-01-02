@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Portable om-emu end-to-end verification for OM-5fake2 builds.
-// Verifies all 37 MN10300 main patches from build_manifest.json:
+// Verifies all 39 MN10300 main patches from build_manifest.json:
 //   - Boot, ListMenu, back, SCP, S1 half-press, clean power:off, zero CPU faults
 //   - Accelerometer WHO_AM_I=0x6a probed==1, CTRL1_XL=0x10, ACC_MAIN in TTS_WAI (0x4)
 //   - Real E144 SOUND.BIN reads hit 0x463c0000, zero reads at old 0x46620000
@@ -198,6 +198,15 @@ try {
 
   const boot = s.step('wait:500');
   check('Boot running', boot.ok && boot.phase === 'running', `gui=${boot.gui}`);
+
+  const sim = s.player?.session?.lab?.sim;
+  const pin103Cfg = sim ? (sim.u32(0x60027da4) >>> 0) : null;
+  const pin104Cfg = sim ? (sim.u32(0x60027dac) >>> 0) : null;
+  check(
+    'FL-LM3 boot GPIO table (pin 103/104 = 0x1100)',
+    pin103Cfg === 0x00001100 && pin104Cfg === 0x00001100,
+    `pin103=0x${(pin103Cfg ?? 0).toString(16)} pin104=0x${(pin104Cfg ?? 0).toString(16)}`
+  );
 
   s.step('menu');
   const menuWait = s.step('wait:400');

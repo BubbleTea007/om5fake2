@@ -4,11 +4,11 @@
 Verifies:
   - Container framing, head/tail parity, 32-bit additive checksums, exact file length
   - 0x010e is omitted and no block overlaps E144 protected Flash regions (BL/NVRAM, SOUND.BIN)
-  - If 0x0100 present: all 37 MN10300 patch sites match expected post-patch bytes, and the 4 OMKit
+  - If 0x0100 present: all 39 MN10300 patch sites match expected post-patch bytes, and the 4 OMKit
     loader sites are either all enabled (--enhanced) or all stock (clean), never partial
   - If 0x0106 present: part[9] SquashFS magic/flags/alignment, 203 device nodes, 4 firmware blobs,
     both symlinks, blebridge 5s retry patch @ 0xa870, `sh -n` on /etc/init.d/wifi, and unmodified
-    stock /usr/bin/wl_test & /usr/bin/isc_olnet (5 GHz Wi-Fi lives in OMKIT/EXT/WIFI5G.OMX)
+    stock /usr/bin/wl_test & /usr/bin/isc_olnet (5 GHz Wi-Fi lives in OMKIT/EXT/SUPEROM5.OMX)
 """
 from __future__ import annotations
 

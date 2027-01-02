@@ -106,7 +106,7 @@ OMKIT_LOADER_INFO = {
 }
 
 # Stock E148 /usr/bin/wl_test SHA-256 and isc_olnet NVRAM format string locations
-# (kept completely unmodified in 0x0106; 5 GHz Wi-Fi is provided via OMKIT/EXT/WIFI5G.OMX)
+# (kept completely unmodified in 0x0106; 5 GHz Wi-Fi is provided via OMKIT/EXT/SUPEROM5.OMX)
 STOCK_WL_TEST_SHA256 = "0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b"
 STOCK_ISC_OLNET_NVRAM_FMT = [
     ("ccode", 0xF860, b"ccode=%s\r\n\x00\x00"),
@@ -148,7 +148,7 @@ WIFI_DIAG_BLOCK = (
     '> /tmp/armboot.txt 2>&1; /usr/bin/sd_reader w /tmp/armboot.txt C:/ARMBOOT.TXT ) &\n'
 )
 
-# 37 verified MN10300 main firmware (0x0100) patches — all in uncompressed regions
+# 39 verified MN10300 main firmware (0x0100) patches — all in uncompressed regions
 E148_MAIN_PATCHES = [
     # Accelerometer (acc): ST LSM6DSO/DSV (0x70) -> LSM6DS3/L (0x6a)
     {"va": 0x60064F35, "before": "70", "after": "6a", "name": "acc_who_am_i_0x6a"},
@@ -316,6 +316,20 @@ E148_MAIN_PATCHES = [
             + "cb" * 3
         ),
         "name": "ioexp_sleep_inten",
+    },
+    # FL-LM3 hot-shoe power GPIO output enable in E148 211-pin boot table (0x60027a6c):
+    # Restore E144 output-enabled mode (0x00001100) on pin 103 (PER_GIO_PWCNTEXFL) and pin 104 (PER_GIO_EXFLCH)
+    {
+        "va": 0x60027DA4,
+        "before": "00010000",
+        "after": "00110000",
+        "name": "fllm3_gio_pwcntexfl",
+    },
+    {
+        "va": 0x60027DAC,
+        "before": "00010000",
+        "after": "00110000",
+        "name": "fllm3_gio_exflch",
     },
 ]
 
@@ -853,8 +867,8 @@ def main():
         help=(
             "Embed the OMKit (om5m2/fw1100 release) SD-card loader hook in 0x0100 "
             "(4 uncompressed sites, 363 B total). Keeps 0x0106 SquashFS 100% clean. "
-            "Pairs with SD-card OMKIT/ bundle + OMKIT/EXT/WIFI5G.OMX for RAM-only "
-            "5 GHz Wi-Fi and OMKit modules (CREATPRF, FILMLOOK, LIVEND). Off by default."
+            "Pairs with SD-card OMKIT/ bundle + OMKIT/EXT/SUPEROM5.OMX for RAM-only "
+            "unlocks and OMKit modules (CREATPRF, FILMLOOK, LIVEND). Off by default."
         ),
     )
     args = parser.parse_args()
@@ -910,11 +924,11 @@ def main():
 
     if args.enhanced:
         print(
-            f"[2/5] Patching E148 0x0100 (37 sites + {OMKIT_LOADER_INFO['patch_count']} OMKit loader sites "
+            f"[2/5] Patching E148 0x0100 ({len(E148_MAIN_PATCHES)} sites + {OMKIT_LOADER_INFO['patch_count']} OMKit loader sites "
             f"[{OMKIT_LOADER_INFO['total_bytes']} B])..."
         )
     else:
-        print("[2/5] Patching E148 0x0100 (37 sites: acc + sound/guard + Wi-Fi/BT + PER_IOEXP)...")
+        print(f"[2/5] Patching E148 0x0100 ({len(E148_MAIN_PATCHES)} sites: acc + sound/guard + Wi-Fi/BT + PER_IOEXP + FL-LM3 GPIO)...")
     main_dec, main_patches = patch_e148_main(e148_blocks[0x0100]["body"], enhanced=args.enhanced)
     print(f"      Applied {len(main_patches)} patches cleanly.")
 

@@ -1,5 +1,5 @@
-# Build WIFI5G.OMX against an external OMKit checkout (read-only)
-OMKIT_DIR ?= ../../../omkit-e144
+# Build SUPEROM5.OMX against an external OMKit checkout (read-only)
+OMKIT_DIR ?= ../../../omkit
 OUT ?= ../../build/ext
 VERSION ?= 1.0
 BUILD ?= release
@@ -9,7 +9,7 @@ PYTHON ?= python3
 all:
 	$(MAKE) -C $(OMKIT_DIR)/src/ext \
 		PLATFORM=om5m2/fw1100 \
-		EXT=wifi5g \
+		EXT=superom5 \
 		EXTDIR=$(CURDIR) \
 		OUT=$(abspath $(OUT)) \
 		VERSION=$(VERSION) \
@@ -20,7 +20,7 @@ all:
 clean:
 	$(MAKE) -C $(OMKIT_DIR)/src/ext \
 		PLATFORM=om5m2/fw1100 \
-		EXT=wifi5g \
+		EXT=superom5 \
 		EXTDIR=$(CURDIR) \
 		OUT=$(abspath $(OUT)) \
 		clean

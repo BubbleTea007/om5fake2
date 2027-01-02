@@ -11,7 +11,7 @@
 
 | 分区 flags | `E148 v1.1` 装载区间（长度） | `E144 v1.2` 装载区间（长度） | `om5fake2` 输出 |
 |---|---|---|---|
-| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 37 处 MN10300 补丁（`ver=0x1100` 固定；`--enhanced` 含 §2.5） |
+| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 39 处 MN10300 补丁（`ver=0x1100` 固定；`--enhanced` 含 §2.6） |
 | `0x0101` | `0x42140000..0x42d40000` (`0xbfffc0`) | `0x42140000..0x42ea0000` (`0xd5ffc0`) | 原样保留 `E148` |
 | `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + 重打包 `part[9]` SquashFS（纯净，不含 5 GHz 补丁） |
 | `0x0102` | `0x45c20000..0x46620000` (`0x9fffc0`) | `0x45cc0000..0x463c0000` (`0x6fffc0`) | `E148` 裁剪空零至 `0x45c20000..0x46360000` (`0x73ffc0`) |
@@ -22,7 +22,7 @@
 
 ---
 
-## 2. `0x0100` MN10300 主固件补丁（共 37 处）
+## 2. `0x0100` MN10300 主固件补丁（共 39 处）
 
 RAM 基址：`BASE_RAM = 0x60021020`，文件偏移：`offset = va - BASE_RAM`。  
 压缩段（禁止触碰）：`[0x825fe0, 0xc87000)`、`[0xc9d7e0, 0x1284000)`。
@@ -92,7 +92,16 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
 
 完整逐字节定义见 [scripts/build_om5fake2.py](../scripts/build_om5fake2.py) 中的 `E148_MAIN_PATCHES`。
 
-### 2.5 可选 `--enhanced`：OMKit 加载器补丁（4 处，363 B）
+### 2.5 FL-LM3 热靴供电 GPIO（2 处）
+
+锚点：`E148` 211 引脚启动 GPIO 初始化表 `0x60027a6c`（每项 8 字节：`+0` 控制寄存器值、`+4` 保留/数据初值）。
+
+| 名称 | VA | 偏移 | Before | After | 说明 |
+|---|---:|---:|---|---|---|
+| `fllm3_gio_pwcntexfl` | `0x60027da4` | `0x6d84` | `00010000` | `00110000` | pin 103 `PER_GIO_PWCNTEXFL`（`0x9b8010b0`）启动配置：开启输出使能（bit 12） |
+| `fllm3_gio_exflch` | `0x60027dac` | `0x6d8c` | `00010000` | `00110000` | pin 104 `PER_GIO_EXFLCH`（`0x9b8010d0`）启动配置：开启输出使能（bit 12） |
+
+### 2.6 可选 `--enhanced`：OMKit 加载器补丁（4 处，363 B）
 
 来自 `om5m2/fw1100` release `patch.json`，全部位于未压缩区且与 `E148_MAIN_PATCHES` 零重叠：
 
@@ -177,45 +186,48 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
 
 ## 5. 平台扩展规格（OMX）
 
-### 5.1 `WIFI5G.OMX`
+### 5.1 `SUPEROM5.OMX`
 
-源码位于 [extensions/wifi5g/](../extensions/wifi5g/)，通过 OMKit `tools/mkmod.py --ext` 编译为第三方平台扩展：
+源码位于 [extensions/superom5/](../extensions/superom5/)，整合原 Wi-Fi 5 GHz、快门/ProCap 与闪光/景深合成三组纯 RAM 扩展，通过 OMKit `tools/mkmod.py --ext` 编译为单个第三方平台扩展：
 
-- **平台标签 / API 级别**：`om5m2 fw1100`，extension API level `1`（`OMX_THIRD_PARTY` 标志置位）
-- **文件大小 / SHA-256（v1.0 release）**：`1,696` B / `4f37bc1da6351a38d298f85fb3f732cf4cfc12a99fb0762acce12437437abc12`
-- **声明资源（`res/claims.txt`）**：
-  - `word 0x615352c4 0x00005a58` — 国家码字面量 `"XZ\0\0"`（由 `0x6142b6d4` 拷贝至 `0xa277bae5`）
-  - `jump 0x6142b606 fc 8f 94 bb 77 a2` — AP 信道写入 `movhu d3, (0xa277bb94)`，返回地址 `0x6142b60c`（`hookcheck.py rc=0`，6 B 未跨 16 B cache line）
-  - `memory 8192`
-- **运行时行为**：
-  - `wifi5g_select_ch(d3)` 在 `channel != 0` 且处于 AP 模式（`*(u32 *)0xa277bac8` 为 `2` 或 `5`，或原值 `d3 == 0`）时返回配置信道；
-  - `channel >= 35` 时原厂 `0x6142a87c` 自动将频段标志 `*(u8 *)0xa277bb99` 置 `1`；`channel != 0` 时原厂 `isc_olnet` 跳过 `/usr/bin/wl_test ch_sel` 并原生生成 802.11ac VHT80（`seg0=42`）`hostapd.conf`。
-- **`OMKIT.INI` 配置键**：
-  - `[extensions]` `WIFI5G = on`
-  - `[WIFI5G]` `ccode = JP`（2 位 ASCII 字母，默认 `JP`）
-  - `[WIFI5G]` `channel = 36`（支持 `0` / `1..13` / `36` / `40` / `44` / `48`，默认 `36`）
+- **平台标签 / API 级别**：`om5m2 fw1100`，extension API level `1`（`OMX_THIRD_PARTY` 置位）
+- **产物大小 / SHA-256（v1.0 release）**：`6,292` B（`image 5,400`、`bss 1,176`、`res 452`、`relocs 81`、`firmware calls 5`）/ `4353507e27a877ac4b906d8a53da12939c9f3c023be92cd506d9cffbd6f92cbb`
+- **声明资源（`res/claims.txt`，共 27 处：24 `word` + 3 `jump`；`memory 16384`）**：
+  - **Wi-Fi 5 GHz / VHT80（2 处，`feat_wifi.c` / `feat_wifi.s`）**
+    - `word 0x615352c4 0x00005a58` — 国家码字面量 `"XZ\0\0"`（由 `0x6142b6d4` 拷贝至 `0xa277bae5`）
+    - `jump 0x6142b606 fc 8f 94 bb 77 a2` — AP 信道写入 `movhu d3, (0xa277bb94)`，返回 `0x6142b60c`（`hookcheck.py rc=0`，6 B 未跨 16 B cache line）；`superom5_wifi_select_ch(d3)` 在 AP 模式（`*(u32 *)0xa277bac8` 为 `2`/`5` 或原值 `0`）下返回 `wifi_channel`
+  - **机械快门与 ProCap（7 处，`feat_shutter.c` / `feat_shutter.s`）**
+    - `word 0x6050fc0c 0x6050c22a` / `word 0x6050fc14 0x0002000c` — `id=428`（机械连拍速度）指针与长度（原厂 `[10..60]` 12 B → 最高 `[10..100]` 20 B）
+    - `word 0x60515508 0x6050d9fc` / `word 0x60515510 0x0002001e` — `id=1191`（ProCap L 预拍）指针与长度（原厂 `[0..14]` 30 B → 最高 `[0..32]` 66 B）
+    - `word 0x6051551c 0x6050da1a` / `word 0x60515524 0x0002001e` — `id=1192`（ProCap H 预拍）指针与长度（原厂 `[0..14]` 30 B → 最高 `[0..32]` 66 B）
+    - `jump 0x60d07227 08 fa 25 d8 02 f0 f1` — ProCap L 镜头白名单，返回 `0x60d0722e` 并置 `d0 = 1`（`hookcheck.py rc=0`，7 B 位于 `0x60d07220..0x60d0722f`）；commit 后尾调用 `0x60d07213` 刷新 `id=1432`
+  - **闪光灯与景深合成（18 处，`feat_flash.c` / `feat_flash.s`）**
+    - `word 0x601837e8 0x08002e0b` → `0x08552e0b` — `stb_get_max_xsync_tv` 机械上限 `2048`（`1/250`）→ `2133`（`1/320`）；RC 模式 `0x601837c2` 保持 `1/250`
+    - `word 0x6050f680 0x6050c07a` / `word 0x6050f688 0x0002000e` → `0x00020010` — `id=114`（`MODE_STB_SYNC`）7 项 → 8 项
+    - `word 0x6118a364 0x00070072` → `0x00080072` / `word 0x6118a368 0x61188168` — UI 标签表 1（前置 `{2133, 0x00f70001, 0x61187c84}` `"1/320"`）
+    - `word 0x611e95dc 0x00070072` → `0x00080072` / `word 0x611e95e0 0x611e759c` — UI 标签表 2（前置 `{2133, 0x00f70001, 0x611e70b8}` `"1/320"`）
+    - `word 0x6019283c 0x030024fd` → `0x050024fb` — STBD 测光限幅 `-768..+768` → `-1280..+1280`（`±5.0 EV`）
+    - `word 0x6050ea8c 0x6050b5d6` / `word 0x6050ea94 0x00020026` → `0x0002003e` — `id=17` 1/3 EV（19 → 31 项）
+    - `word 0x6050eaa0 0x6050b5fc` / `word 0x6050eaa8 0x0002001a` → `0x0002002a` — `id=17` 1/2 EV（13 → 21 项）
+    - `word 0x6050eab4 0x6050b616` / `word 0x6050eabc 0x0002000e` → `0x00020016` — `id=17` 1 EV（7 → 11 项）
+    - `word 0x611c525c 0x00190011` → `0x00290011` / `word 0x611c5260 0x611c4974` / `word 0x611c5264 0x611c4aa0` — `id=17` UI 引导表（25 → 41 项，符号扩展 `i32` 值，`str_va = 0x611c2084`）
+    - `jump 0x60d07183 fa 25 14 03 f0 f1` — 景深合成镜头白名单 `mov (788,a1),a1; calls (a1)`（6 B 位于 `0x60d07180..0x60d0718f`；`hookcheck.py rc=3` 仅提示位移间接调用，人工核对与 `om-emu` 实测安全）；当 `*(u8*)0xa26d98be == 1` 时清零 `d0` 并返回 `0x60d07189`；commit 后尾调用 `0x60d0716d` 刷新 `id=1355`
+  - **可选 FL-LM3 兼容（0 处 claim，`feat_flash.c`，默认关闭）**
+    - 开启 `flash_fllm3_power = on` 时，对 `PER_GIO_PWCNTEXFL`（`pin 103`：`0x9b8010ac`/`0x9b8010b0`）与 `PER_GIO_EXFLCH`（`pin 104`：`0x9b8010cc`/`0x9b8010d0`）按保留位掩码 `0x11070000` 检查目标值 `want = (old & 0x11070000) | 0x00001100`：若已一致则不做任何写入并直接跳过；仅对不一致的引脚先清零数据寄存器（若原非输出态）再写入 `want`
+- **`OMKIT.INI` 配置键**（`[extensions]` `SUPEROM5 = on`，`[SUPEROM5]` 段；布尔键使用 `cfg_bool`，支持 `on`/`off`/`yes`/`no`/`true`/`false`/`1`/`0`）：
 
-### 5.2 `SHUTTER.OMX`
-
-源码位于 [extensions/shutter/](../extensions/shutter/)，通过 OMKit `tools/mkmod.py --ext` 编译为第三方平台扩展：
-
-- **平台标签 / API 级别**：`om5m2 fw1100`，extension API level `1`（`OMX_THIRD_PARTY` 标志置位）
-- **文件大小 / SHA-256（v1.0 release）**：`2,340` B / `c38b42b243f7da5422ba753ee6d42e3129895868fda5cf54740023405c2b1d21`
-- **声明资源（`res/claims.txt`，共 7 处）**：
-  - `word 0x6050fc0c 0x6050c22a` / `word 0x6050fc14 0x0002000c` — `id=428`（机械连拍速度）值数组指针与 `elem_size=2, byte_len`（原厂 `[10..60]` 12 B → 最高 `[10..100]` 20 B）
-  - `word 0x60515508 0x6050d9fc` / `word 0x60515510 0x0002001e` — `id=1191`（ProCap L 预拍张数）值数组指针与 `elem_size=2, byte_len`（原厂 `[0..14]` 30 B → 最高 `[0..32]` 66 B）
-  - `word 0x6051551c 0x6050da1a` / `word 0x60515524 0x0002001e` — `id=1192`（ProCap H 预拍张数）值数组指针与 `elem_size=2, byte_len`（原厂 `[0..14]` 30 B → 最高 `[0..32]` 66 B）
-  - `jump 0x60d07227 08 fa 25 d8 02 f0 f1` — ProCap L 镜头白名单检查 `clr d2; mov (728,a1),a1; calls (a1)`，返回 `0x60d0722e` 并置 `d0 = 1`（`hookcheck.py rc=0`，7 B 位于单一 16 B icache line `0x60d07220..0x60d0722f`）
-  - `memory 8192`
-- **运行时行为**：
-  - `0x602c4b04..0x602c4b22` 在 `target_fps >= 90` 或 `0`（最大值 `100`，来自 `0x602c6201`）时自动将 `burst_mode` 从 `1`（Seq L）升至 `2`（Seq H）；
-  - `hook_commit()` 后若启用 `procap_all_lens`，尾调用 `0x60d07213` 立即刷新 `id=1432`（`MODE_ZERO_TIME_LAG_ENABLED_LENS`）；
-  - `zero_time_buffering_queue`（`0x620d0d80`）分配 `33` 槽，`0x602b894f` 每帧经 `0x602bc5e0()` 动态按可用 DRAM 图像缓存钳位。
-- **`OMKIT.INI` 配置键**：
-  - `[extensions]` `SHUTTER = on`
-  - `[SHUTTER]` `mech_fps = 10`（`6..10`，越界自动钳位）
-  - `[SHUTTER]` `procap_all_lens = 1`（`0` | `1`）
-  - `[SHUTTER]` `procap_pre = 32`（`14..32`，越界自动钳位）
+  | 键 | 合法值 | 默认 | 说明 |
+  |---|---|---|---|
+  | `wifi_5ghz` | `on` \| `off` | `on` | Wi-Fi 5 GHz 总开关（`off` 保持原厂） |
+  | `wifi_country` | 2 位 ASCII 字母 | `JP` | 国家码 |
+  | `wifi_channel` | `0` / `1..13` / `36` / `40` / `44` / `48` | `36` | AP 信道（`0` 为原厂自动） |
+  | `shutter_mech_fps` | `6..10` | `10` | 机械连拍上限（越界钳位） |
+  | `procap_all_lenses` | `on` \| `off` | `on` | ProCap L 全镜头 |
+  | `procap_pre_frames` | `14..32` | `32` | ProCap L/H 预拍张数（越界钳位） |
+  | `flash_xsync_320` | `on` \| `off` | `on` | 1/320 s 机械 X-Sync |
+  | `flash_comp_5ev` | `on` \| `off` | `on` | ±5.0 EV 闪光曝光补偿 |
+  | `flash_fllm3_power` | `on` \| `off` | `off` | 旧底包 FL-LM3 热靴供电 GPIO 恢复（新版底包无需开启） |
+  | `focus_stack_all_lenses` | `on` \| `off` | `on` | 景深合成全镜头（8 张） |
 
 ---
 

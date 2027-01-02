@@ -11,7 +11,7 @@ For motivation and rationale, see [TECHNICAL_SUMMARY.en.md](TECHNICAL_SUMMARY.en
 
 | Flags | `E148 v1.1` Load Range (Length) | `E144 v1.2` Load Range (Length) | `om5fake2` Output |
 |---|---|---|---|
-| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 37 MN10300 patches (`ver=0x1100` locked; `--enhanced` adds §2.5) |
+| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 39 MN10300 patches (`ver=0x1100` locked; `--enhanced` adds §2.6) |
 | `0x0101` | `0x42140000..0x42d40000` (`0xbfffc0`) | `0x42140000..0x42ea0000` (`0xd5ffc0`) | Unmodified `E148` |
 | `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + repacked `part[9]` SquashFS (clean, no 5 GHz patches) |
 | `0x0102` | `0x45c20000..0x46620000` (`0x9fffc0`) | `0x45cc0000..0x463c0000` (`0x6fffc0`) | `E148` trimmed to `0x45c20000..0x46360000` (`0x73ffc0`) |
@@ -22,7 +22,7 @@ For motivation and rationale, see [TECHNICAL_SUMMARY.en.md](TECHNICAL_SUMMARY.en
 
 ---
 
-## 2. `0x0100` MN10300 Main Firmware Patches (37 sites)
+## 2. `0x0100` MN10300 Main Firmware Patches (39 sites)
 
 RAM base: `BASE_RAM = 0x60021020`, file offset: `offset = va - BASE_RAM`.  
 Compressed ranges (never touched): `[0x825fe0, 0xc87000)`, `[0xc9d7e0, 0x1284000)`.
@@ -92,7 +92,16 @@ I2C ch 12 (400 kHz): `TCA6408A` (8-bit `0x40`, `0x00..0x03`) → `BU18508` (8-bi
 
 Full byte sequences are defined in `E148_MAIN_PATCHES` in [scripts/build_om5fake2.py](../scripts/build_om5fake2.py).
 
-### 2.5 Optional `--enhanced`: OMKit Loader Patches (4 sites, 363 B)
+### 2.5 FL-LM3 Hot-Shoe Power GPIO (2 sites)
+
+Anchor: `E148` 211-pin boot GPIO init table at `0x60027a6c` (8 bytes per entry: `+0` control register value, `+4` reserved/initial data).
+
+| Name | VA | Offset | Before | After | Operation |
+|---|---:|---:|---|---|---|
+| `fllm3_gio_pwcntexfl` | `0x60027da4` | `0x6d84` | `00010000` | `00110000` | Pin 103 `PER_GIO_PWCNTEXFL` (`0x9b8010b0`) boot cfg: output enable (`bit 12`) |
+| `fllm3_gio_exflch` | `0x60027dac` | `0x6d8c` | `00010000` | `00110000` | Pin 104 `PER_GIO_EXFLCH` (`0x9b8010d0`) boot cfg: output enable (`bit 12`) |
+
+### 2.6 Optional `--enhanced`: OMKit Loader Patches (4 sites, 363 B)
 
 From `om5m2/fw1100` release `patch.json`; all sites reside in uncompressed regions with zero overlap against `E148_MAIN_PATCHES`:
 
@@ -177,45 +186,48 @@ Full byte sequences are defined in `OMKIT_LOADER_PATCHES` in [scripts/build_om5f
 
 ## 5. Platform Extension Specs (OMX)
 
-### 5.1 `WIFI5G.OMX`
+### 5.1 `SUPEROM5.OMX`
 
-Source lives in [extensions/wifi5g/](../extensions/wifi5g/), built with OMKit's `tools/mkmod.py --ext` as a third-party platform extension:
-
-- **Platform tag / API level**: `om5m2 fw1100`, extension API level `1` (`OMX_THIRD_PARTY` set)
-- **File size / SHA-256 (v1.0 release)**: `1,696` B / `4f37bc1da6351a38d298f85fb3f732cf4cfc12a99fb0762acce12437437abc12`
-- **Declared claims (`res/claims.txt`)**:
-  - `word 0x615352c4 0x00005a58` — `ccode` literal `"XZ\0\0"` (copied by `0x6142b6d4` to `0xa277bae5`)
-  - `jump 0x6142b606 fc 8f 94 bb 77 a2` — AP channel store `movhu d3, (0xa277bb94)`, returns to `0x6142b60c` (`hookcheck.py rc=0`, 6 B within one 16 B icache line)
-  - `memory 8192`
-- **Runtime behavior**:
-  - `wifi5g_select_ch(d3)` returns the configured channel when `channel != 0` and AP mode applies (`*(u32 *)0xa277bac8` is `2` or `5`, or stock `d3 == 0`);
-  - With `channel >= 35`, stock `0x6142a87c` automatically sets the 5 GHz band flag `*(u8 *)0xa277bb99 = 1`; with `channel != 0`, stock `isc_olnet` skips `/usr/bin/wl_test ch_sel` and generates 802.11ac VHT80 (`seg0=42`) `hostapd.conf` natively.
-- **`OMKIT.INI` keys**:
-  - `[extensions]` `WIFI5G = on`
-  - `[WIFI5G]` `ccode = JP` (2 ASCII letters, default `JP`)
-  - `[WIFI5G]` `channel = 36` (`0` / `1..13` / `36` / `40` / `44` / `48`, default `36`)
-
-### 5.2 `SHUTTER.OMX`
-
-Source lives in [extensions/shutter/](../extensions/shutter/), built with OMKit's `tools/mkmod.py --ext` as a third-party platform extension:
+Source lives in [extensions/superom5/](../extensions/superom5/), consolidating the Wi-Fi 5 GHz, Shutter/ProCap, and Flash/Focus Stacking RAM-only unlocks into one third-party platform extension built via OMKit's `tools/mkmod.py --ext`:
 
 - **Platform tag / API level**: `om5m2 fw1100`, extension API level `1` (`OMX_THIRD_PARTY` set)
-- **File size / SHA-256 (v1.0 release)**: `2,340` B / `c38b42b243f7da5422ba753ee6d42e3129895868fda5cf54740023405c2b1d21`
-- **Declared claims (`res/claims.txt`, 7 sites)**:
-  - `word 0x6050fc0c 0x6050c22a` / `word 0x6050fc14 0x0002000c` — `id=428` (mechanical sequential fps) values ptr and `elem_size=2, byte_len` (stock `[10..60]` 12 B → up to `[10..100]` 20 B)
-  - `word 0x60515508 0x6050d9fc` / `word 0x60515510 0x0002001e` — `id=1191` (ProCap L pre-shutter) values ptr and `elem_size=2, byte_len` (stock `[0..14]` 30 B → up to `[0..32]` 66 B)
-  - `word 0x6051551c 0x6050da1a` / `word 0x60515524 0x0002001e` — `id=1192` (ProCap H pre-shutter) values ptr and `elem_size=2, byte_len` (stock `[0..14]` 30 B → up to `[0..32]` 66 B)
-  - `jump 0x60d07227 08 fa 25 d8 02 f0 f1` — ProCap L lens whitelist `clr d2; mov (728,a1),a1; calls (a1)`, returns to `0x60d0722e` with `d0 = 1` (`hookcheck.py rc=0`, 7 B within one 16 B icache line `0x60d07220..0x60d0722f`)
-  - `memory 8192`
-- **Runtime behavior**:
-  - `0x602c4b04..0x602c4b22` automatically promotes `burst_mode` from `1` (Seq L) to `2` (Seq H) when `target_fps >= 90` or `0` (max `100` from `0x602c6201`);
-  - When `procap_all_lens` is enabled, a post-commit tail-call to `0x60d07213` refreshes `id=1432` (`MODE_ZERO_TIME_LAG_ENABLED_LENS`) immediately on boot;
-  - `zero_time_buffering_queue` (`0x620d0d80`) allocates `33` slots, and `0x602b894f` clamps dynamically per frame via `0x602bc5e0()`.
-- **`OMKIT.INI` keys**:
-  - `[extensions]` `SHUTTER = on`
-  - `[SHUTTER]` `mech_fps = 10` (`6..10`, clamped if out of range)
-  - `[SHUTTER]` `procap_all_lens = 1` (`0` | `1`)
-  - `[SHUTTER]` `procap_pre = 32` (`14..32`, clamped if out of range)
+- **Artifact size / SHA-256 (v1.0 release)**: `6,292` B (`image 5,400`, `bss 1,176`, `res 452`, `relocs 81`, `firmware calls 5`) / `4353507e27a877ac4b906d8a53da12939c9f3c023be92cd506d9cffbd6f92cbb`
+- **Declared claims (`res/claims.txt`, 27 sites: 24 `word` + 3 `jump`; `memory 16384`)**:
+  - **Wi-Fi 5 GHz / VHT80 (2 sites, `feat_wifi.c` / `feat_wifi.s`)**
+    - `word 0x615352c4 0x00005a58` — `ccode` literal `"XZ\0\0"` (copied by `0x6142b6d4` to `0xa277bae5`)
+    - `jump 0x6142b606 fc 8f 94 bb 77 a2` — AP channel store `movhu d3, (0xa277bb94)`, returns to `0x6142b60c` (`hookcheck.py rc=0`, 6 B within one 16 B icache line); `superom5_wifi_select_ch(d3)` returns `wifi_channel` in AP mode (`*(u32 *)0xa277bac8` is `2`/`5` or stock `d3 == 0`)
+  - **Mechanical Shutter & ProCap (7 sites, `feat_shutter.c` / `feat_shutter.s`)**
+    - `word 0x6050fc0c 0x6050c22a` / `word 0x6050fc14 0x0002000c` — `id=428` (mechanical sequential fps) ptr and size (stock `[10..60]` 12 B → up to `[10..100]` 20 B)
+    - `word 0x60515508 0x6050d9fc` / `word 0x60515510 0x0002001e` — `id=1191` (ProCap L pre-shutter) ptr and size (stock `[0..14]` 30 B → up to `[0..32]` 66 B)
+    - `word 0x6051551c 0x6050da1a` / `word 0x60515524 0x0002001e` — `id=1192` (ProCap H pre-shutter) ptr and size (stock `[0..14]` 30 B → up to `[0..32]` 66 B)
+    - `jump 0x60d07227 08 fa 25 d8 02 f0 f1` — ProCap L lens whitelist, returns to `0x60d0722e` with `d0 = 1` (`hookcheck.py rc=0`, 7 B within `0x60d07220..0x60d0722f`); post-commit tail-call to `0x60d07213` refreshes `id=1432`
+  - **Flash & Focus Stacking (18 sites, `feat_flash.c` / `feat_flash.s`)**
+    - `word 0x601837e8 0x08002e0b` → `0x08552e0b` — `stb_get_max_xsync_tv` ceiling `2048` (`1/250`) → `2133` (`1/320`); RC mode `0x601837c2` stays `1/250`
+    - `word 0x6050f680 0x6050c07a` / `word 0x6050f688 0x0002000e` → `0x00020010` — `id=114` (`MODE_STB_SYNC`) 7 → 8 entries
+    - `word 0x6118a364 0x00070072` → `0x00080072` / `word 0x6118a368 0x61188168` — UI label table 1 (prepends `{2133, 0x00f70001, 0x61187c84}` `"1/320"`)
+    - `word 0x611e95dc 0x00070072` → `0x00080072` / `word 0x611e95e0 0x611e759c` — UI label table 2 (prepends `{2133, 0x00f70001, 0x611e70b8}` `"1/320"`)
+    - `word 0x6019283c 0x030024fd` → `0x050024fb` — STBD metering clamp `-768..+768` → `-1280..+1280` (`±5.0 EV`)
+    - `word 0x6050ea8c 0x6050b5d6` / `word 0x6050ea94 0x00020026` → `0x0002003e` — `id=17` 1/3 EV (19 → 31 entries)
+    - `word 0x6050eaa0 0x6050b5fc` / `word 0x6050eaa8 0x0002001a` → `0x0002002a` — `id=17` 1/2 EV (13 → 21 entries)
+    - `word 0x6050eab4 0x6050b616` / `word 0x6050eabc 0x0002000e` → `0x00020016` — `id=17` 1 EV (7 → 11 entries)
+    - `word 0x611c525c 0x00190011` → `0x00290011` / `word 0x611c5260 0x611c4974` / `word 0x611c5264 0x611c4aa0` — `id=17` UI guide table (25 → 41 entries, sign-extended `i32` values, `str_va = 0x611c2084`)
+    - `jump 0x60d07183 fa 25 14 03 f0 f1` — Focus Stacking lens whitelist `mov (788,a1),a1; calls (a1)` (6 B within `0x60d07180..0x60d0718f`; `hookcheck.py rc=3` flags displaced indirect call only, manually reviewed and verified in `om-emu`); clears `d0` when `*(u8*)0xa26d98be == 1` and returns to `0x60d07189`; post-commit tail-call to `0x60d0716d` refreshes `id=1355`
+  - **Optional FL-LM3 compatibility (0 claims, `feat_flash.c`, default off)**
+    - When `flash_fllm3_power = on`, checks `PER_GIO_PWCNTEXFL` (`pin 103`: `0x9b8010ac`/`0x9b8010b0`) and `PER_GIO_EXFLCH` (`pin 104`: `0x9b8010cc`/`0x9b8010d0`) against `want = (old & 0x11070000) | 0x00001100`; if already equal, performs zero MMIO writes and logs skip, otherwise drives data low (if not already output) and writes `want` per pin
+- **`OMKIT.INI` keys** (`[extensions]` `SUPEROM5 = on`, `[SUPEROM5]` section; booleans use `cfg_bool`, accepting `on`/`off`/`yes`/`no`/`true`/`false`/`1`/`0`):
+
+  | Key | Valid values | Default | Description |
+  |---|---|---|---|
+  | `wifi_5ghz` | `on` \| `off` | `on` | Master Wi-Fi 5 GHz switch (`off` leaves stock) |
+  | `wifi_country` | 2 ASCII letters | `JP` | Country code |
+  | `wifi_channel` | `0` / `1..13` / `36` / `40` / `44` / `48` | `36` | AP channel (`0` = stock auto) |
+  | `shutter_mech_fps` | `6..10` | `10` | Mechanical sequential ceiling (clamped) |
+  | `procap_all_lenses` | `on` \| `off` | `on` | ProCap L all-lens |
+  | `procap_pre_frames` | `14..32` | `32` | ProCap L/H pre-shutter frames (clamped) |
+  | `flash_xsync_320` | `on` \| `off` | `on` | 1/320 s mechanical X-Sync |
+  | `flash_comp_5ev` | `on` \| `off` | `on` | ±5.0 EV flash exposure compensation |
+  | `flash_fllm3_power` | `on` \| `off` | `off` | FL-LM3 hot-shoe power GPIO restore for older base builds (unneeded on latest) |
+  | `focus_stack_all_lenses` | `on` \| `off` | `on` | Focus Stacking all-lens (8 shots) |
 
 ---
 

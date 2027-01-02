@@ -1,9 +1,0 @@
-# SHUTTER's claims for om5m2 fw1100 (E148 v1.1)
-word   0x6050fc0c  0x6050c22a          # id=428 (mech seq fps) values ptr -> [10..60]
-word   0x6050fc14  0x0002000c          # id=428 elem_size=2, byte_len=12 (6 entries)
-word   0x60515508  0x6050d9fc          # id=1191 (ProCap L pre-shutter) values ptr -> [0..14]
-word   0x60515510  0x0002001e          # id=1191 elem_size=2, byte_len=30 (15 entries)
-word   0x6051551c  0x6050da1a          # id=1192 (ProCap H pre-shutter) values ptr -> [0..14]
-word   0x60515524  0x0002001e          # id=1192 elem_size=2, byte_len=30 (15 entries)
-jump   0x60d07227  08 fa 25 d8 02 f0 f1  # ProCap L lens whitelist: clr d2; mov (728,a1),a1; calls (a1) (7B in 16B icache line 0x60d07220..0x60d0722f)
-memory 8192
