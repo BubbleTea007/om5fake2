@@ -12,7 +12,7 @@
 - **IO 扩展芯片 `PER_IOEXP` 驱动替换**（`TCA6408A 0x40` → `BU18508 0x1C`，9 处）
 - **ARM Linux `0x0106` SquashFS 无线固件替换与 `mn-sdmmc` 延迟加载**（Infineon `cyfmac43455-sdio` + 原厂 `E144` NVRAM/`.hcd` + 2 个符号链接 + `/etc/init.d/wifi`）
 - **蓝牙 `usr/bin/blebridge` 超时补丁**（4 字节）
-- **可选增强 `--enhanced`（默认关闭）**：Wi-Fi 5 GHz / 802.11ac VHT80 解锁（仅 `0x0106`，仅适用于 E144 / Murata Type 1MW / CYW43455 硬件）
+- **可选增强 `--enhanced`（默认关闭）**：在 `0x0100` 嵌入 **OMKit (`om5m2/fw1100` release)** SD 卡插件加载器（4 处，363 B；`0x0106` 保持纯净），可免刷机加载 `LIVEND`、`FILMLOOK`、`CREATPRF` 及本仓库自带的 `WIFI5G.OMX`（纯 RAM 解锁 Wi-Fi 5 GHz / 802.11ac VHT80）
 
 ## 真机验证状态
 
@@ -23,7 +23,8 @@
 | 开机 / 菜单 / 拍摄 / 关机（`CP` 默认映射至 `+/-` 曝光补偿键） | ✅ 正常 |
 | 加速度计（`LSM6DS3/L 0x6a`）& 声音区（`SOUND.BIN`） | ✅ 正常 |
 | Wi-Fi（开机首次连接、OI.Share 控制与原图下载） | ✅ 正常 |
-| Wi-Fi 5 GHz / VHT80（可选 `--enhanced`，仅 E144） | ✅ 正常（`433.3 Mbps` PHY） |
+| Wi-Fi 5 GHz / VHT80（`WIFI5G.OMX`，仅 E144） | ✅ 正常（802.11ac / `433.3 Mbps` PHY） |
+| OMKit 加载器（`--enhanced`）+ `CREATPRF`/`FILMLOOK`/`LIVEND` | ✅ 正常（`ND32`/`ND64`、`FILMLOOK` 实拍通过） |
 | 蓝牙发现 / 配对 / 断开 | ✅ 正常 |
 
 ## ⚠️ 免责声明与安全红线
@@ -67,7 +68,7 @@ python3 scripts/build_om5fake2.py
 # 仅更新 0x0100 + 0x0106
 python3 scripts/build_om5fake2.py --only-0100-0106
 
-# 启用可选增强（Wi-Fi 5 GHz / VHT80 解锁，仅适用于 E144 硬件）
+# 启用可选增强（嵌入 OMKit om5m2/fw1100 加载器，0x0106 保持纯净）
 python3 scripts/build_om5fake2.py --enhanced
 
 # 附加 ARM Linux / 无线运行诊断日志（写入 C:/ARMS99.TXT 与 C:/ARMBOOT.TXT）
@@ -76,10 +77,35 @@ python3 scripts/build_om5fake2.py --diag
 
 自定义路径参数：`--e148`、`--e144`、`--ifx-dir`、`--out-dir`。
 
+#### 可选：编译 `WIFI5G.OMX` 插件（纯 RAM 5 GHz 解锁）
+
+需 `mn10300-elf` 工具链、Python 3.10+ 及 OMKit 源码树：
+
+```bash
+make -C extensions/wifi5g \
+  OMKIT_DIR=/path/to/omkit \
+  TC=/path/to/mn10300/bin/mn10300-elf- \
+  PYTHON=python3.13
+```
+
+将生成的 `WIFI5G.OMX` 放入 SD 卡 `OMKIT/EXT/WIFI5G.OMX`，并在 `OMKIT/OMKIT.INI` 中添加：
+
+```ini
+[extensions]
+WIFI5G = on
+
+[WIFI5G]
+ccode = JP
+channel = 36
+```
+
 ### 2. 离线校验
 
 ```bash
-python3 scripts/verify_container.py build/E1449999.BIN --expect-clean
+# 纯净版
+python3 scripts/verify_container.py build/E1449999.BIN --expect-clean --expect-no-enhanced
+# --enhanced 版（含 OMKit 加载器）
+python3 scripts/verify_container.py build/E1449999.BIN --expect-clean --expect-enhanced
 ```
 
 校验通过会输出 `ALL CHECKS PASSED`。

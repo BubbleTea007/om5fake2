@@ -11,9 +11,9 @@ For motivation and rationale, see [TECHNICAL_SUMMARY.en.md](TECHNICAL_SUMMARY.en
 
 | Flags | `E148 v1.1` Load Range (Length) | `E144 v1.2` Load Range (Length) | `om5fake2` Output |
 |---|---|---|---|
-| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 37 MN10300 patches (`ver=0x1100` locked) |
+| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 37 MN10300 patches (`ver=0x1100` locked; `--enhanced` adds §2.5) |
 | `0x0101` | `0x42140000..0x42d40000` (`0xbfffc0`) | `0x42140000..0x42ea0000` (`0xd5ffc0`) | Unmodified `E148` |
-| `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + repacked `part[9]` SquashFS (`--enhanced` adds §4.5) |
+| `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + repacked `part[9]` SquashFS (clean, no 5 GHz patches) |
 | `0x0102` | `0x45c20000..0x46620000` (`0x9fffc0`) | `0x45cc0000..0x463c0000` (`0x6fffc0`) | `E148` trimmed to `0x45c20000..0x46360000` (`0x73ffc0`) |
 | `0x010e` | `load=0x00000000` (`0x3ffc0`) | `load=0x00000000` (`0x3ffc0`) | **Always omitted** |
 
@@ -92,6 +92,19 @@ I2C ch 12 (400 kHz): `TCA6408A` (8-bit `0x40`, `0x00..0x03`) → `BU18508` (8-bi
 
 Full byte sequences are defined in `E148_MAIN_PATCHES` in [scripts/build_om5fake2.py](../scripts/build_om5fake2.py).
 
+### 2.5 Optional `--enhanced`: OMKit Loader Patches (4 sites, 363 B)
+
+From `om5m2/fw1100` release `patch.json`; all sites reside in uncompressed regions with zero overlap against `E148_MAIN_PATCHES`:
+
+| Name | VA | Offset | Length | Before | After |
+|---|---:|---:|---:|---|---|
+| `omk_site_hook` | `0x601b1362` | `0x190342` | 5 B | `cf20f8fefc` | `dc5ee13f00` |
+| `omk_site_trampoline` | `0x605af4c0` | `0x58e4a0` | 42 B | `ff` × 42 | `cff8f2e4...821ec0ff` |
+| `omk_hook` | `0x605af510` | `0x58e4f0` | 312 B | `ff` × 312 | `fccc4200...4e007200` |
+| `omk_data` | `0x615ee7c0` | `0x15cd7a0` | 4 B | `ffffffff` | `00000000` |
+
+Full byte sequences are defined in `OMKIT_LOADER_PATCHES` in [scripts/build_om5fake2.py](../scripts/build_om5fake2.py). Under `--enhanced`, `build_manifest.json` records top-level `enhanced_enabled: true` and `omkit_loader` (`platform`, `build`, `patch_count`, `total_bytes`).
+
 ---
 
 ## 3. `0x0102` Trim Geometry
@@ -152,31 +165,37 @@ Full byte sequences are defined in `E148_MAIN_PATCHES` in [scripts/build_om5fake
   - `S99oly`: appends `C:/ARMS99.TXT` capture (`uname -a`, `lsmod`, firmware dirs, `dmesg`).
   - `wifi`: redirects `blebridge` to `/tmp/ble.log` and writes `C:/ARMBOOT.TXT` at `+8s` (`ps`, `ifconfig -a`, `hostapd_cli status`, `/etc/hostapd.conf`, hostapd PID/run dir, `wl_test*` and `/tmp/wl_test.log`, `wl status/chan_info/bss`, NVRAM tail, `/proc/net/wireless`, `dmesg` tail, `/tmp/ble.log`, `syslog`).
 
-### 4.5 Optional `--enhanced`: Wi-Fi 5 GHz Patches
+### 4.5 `usr/bin/wl_test` & `usr/bin/isc_olnet` (Unmodified Stock)
 
-#### 4.5.1 `/usr/bin/wl_test` & `/usr/bin/wl_test.orig`
+`--enhanced` no longer modifies the `0x0106` SquashFS. The offline verifier asserts:
 
-- Original ELF renamed to `/usr/bin/wl_test.orig` (`0755`, `9,516` B, SHA-256 `0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b`).
-- New `/usr/bin/wl_test` (`0755` shell script):
-  - `ch_sel`: `wl down` → `wl up` → `wl chan_info` matching `/^Channel[ \t]+(36|40|44|48)[ \t]/ && /A Band/ && !/Restricted/ && !/Passive/` returns the first active channel via `exit "$CHOSEN"`; otherwise `exit 11`.
-  - Other arguments: `exec /usr/bin/wl_test.orig "$@"`.
-- Clean script SHA-256: `68c81b9fab3598986e4575302b0ad26ba870d921e32e6d95c89fc138c8df5c38`
-- `--diag` script SHA-256: `5215e15c47092f085af1f9ccde4832d52ee9ea74a2b7cc4a030f29311c5472de`
-
-#### 4.5.2 `/usr/bin/isc_olnet` Patches
-
-| Offset | Before | After | Effect |
-|---:|---|---|---|
-| `0x0f860` | `63636f64653d25730d0a0000` (`ccode=%s\r\n\0\0`) | `63636f64653d4a500d0a0000` (`ccode=JP\r\n\0\0`) | Forces `ccode=JP` |
-| `0x0f86c` | `7265677265763d25640d0a00` (`regrev=%d\r\n\0`) | `7265677265763d300d0a0000` (`regrev=0\r\n\0\0`) | Forces `regrev=0` |
-
-- Post-patch `/usr/bin/isc_olnet` SHA-256: `ecc2bddd87dccb1742e072c00ad3962c4296ee0b27af039c2a6e1f00874d4539`.
-- Generated `/etc/hostapd.conf` key fields: `interface=wlan0`, `driver=nl80211`, `ieee80211n=1`, `ieee80211ac=1`, `wmm_enabled=1`, `ieee80211d=1`, `ieee80211h=1`, `country_code=JP`, `hw_mode=a`, `channel=<36|40|44|48>`, `vht_oper_chwidth=1`, `vht_oper_centr_freq_seg0_idx=42`, `ht_capab=[HT40-][HT40+][SHORT-GI-20][SHORT-GI-40]`, `vht_capab=[SHORT-GI-80]`.
-- `build_manifest.json` keys: top-level `enhanced_enabled`; under `squashfs_repack.wifi_5g`: `wl_test_script_sha256`, `wl_test_orig`, `isc_olnet_sha256`, `isc_olnet_patches`, `fallback_2g`.
+- `/usr/bin/wl_test.orig` does not exist;
+- `/usr/bin/wl_test` is the stock ELF (SHA-256 `0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b`);
+- `/usr/bin/isc_olnet` retains `ccode=%s\r\n\0\0` at `0x0f860` and `regrev=%d\r\n\0` at `0x0f86c`.
 
 ---
 
-## 5. Protected Regions (`E144_GUARDS`)
+## 5. `WIFI5G.OMX` Platform Extension Spec
+
+Source lives in [extensions/wifi5g/](../extensions/wifi5g/), built with OMKit's `tools/mkmod.py --ext` as a third-party platform extension:
+
+- **Platform tag / API level**: `om5m2 fw1100`, extension API level `1` (`OMX_THIRD_PARTY` set)
+- **File size / SHA-256 (v1.0 release)**: `1,696` B / `4f37bc1da6351a38d298f85fb3f732cf4cfc12a99fb0762acce12437437abc12`
+- **Declared claims (`res/claims.txt`)**:
+  - `word 0x615352c4 0x00005a58` — `ccode` literal `"XZ\0\0"` (copied by `0x6142b6d4` to `0xa277bae5`)
+  - `jump 0x6142b606 fc 8f 94 bb 77 a2` — AP channel store `movhu d3, (0xa277bb94)`, returns to `0x6142b60c` (`hookcheck.py rc=0`, 6 B within one 16 B icache line)
+  - `memory 8192`
+- **Runtime behavior**:
+  - `wifi5g_select_ch(d3)` returns the configured channel when `channel != 0` and AP mode applies (`*(u32 *)0xa277bac8` is `2` or `5`, or stock `d3 == 0`);
+  - With `channel >= 35`, stock `0x6142a87c` automatically sets the 5 GHz band flag `*(u8 *)0xa277bb99 = 1`; with `channel != 0`, stock `isc_olnet` skips `/usr/bin/wl_test ch_sel` and generates 802.11ac VHT80 (`seg0=42`) `hostapd.conf` natively.
+- **`OMKIT.INI` keys**:
+  - `[extensions]` `WIFI5G = on`
+  - `[WIFI5G]` `ccode = JP` (2 ASCII letters, default `JP`)
+  - `[WIFI5G]` `channel = 36` (`0` / `1..13` / `36` / `40` / `44` / `48`, default `36`)
+
+---
+
+## 6. Protected Regions (`E144_GUARDS`)
 
 | Guard | Start | End |
 |---|---:|---:|

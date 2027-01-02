@@ -4,13 +4,11 @@
 Verifies:
   - Container framing, head/tail parity, 32-bit additive checksums, exact file length
   - 0x010e is omitted and no block overlaps E144 protected Flash regions (BL/NVRAM, SOUND.BIN)
-  - If 0x0100 present: all 37 MN10300 patch sites match expected post-patch bytes
+  - If 0x0100 present: all 37 MN10300 patch sites match expected post-patch bytes, and the 4 OMKit
+    loader sites are either all enabled (--enhanced) or all stock (clean), never partial
   - If 0x0106 present: part[9] SquashFS magic/flags/alignment, 203 device nodes, 4 firmware blobs,
-    both symlinks, blebridge 5s retry patch @ 0xa870, and `sh -n` on /etc/init.d/wifi
-  - If built with --enhanced (Wi-Fi 5GHz enhancement): /usr/bin/wl_test is a 0755 shell wrapper that
-    scans active 5GHz channels 36/40/44/48 and falls back to stock /usr/bin/wl_test.orig (2.4GHz),
-    wl_test.orig is the original ELF binary, and isc_olnet's NVRAM ccode/regrev format strings are
-    patched to JP/0
+    both symlinks, blebridge 5s retry patch @ 0xa870, `sh -n` on /etc/init.d/wifi, and unmodified
+    stock /usr/bin/wl_test & /usr/bin/isc_olnet (5 GHz Wi-Fi lives in OMKIT/EXT/WIFI5G.OMX)
 """
 from __future__ import annotations
 
@@ -27,7 +25,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import build_om5fake2 as b
 
 
-def verify_0100(body: bytes):
+def verify_0100(body: bytes, expect_enhanced: bool | None):
     for p in b.E148_MAIN_PATCHES:
         off = p["va"] - b.BASE_RAM
         want = bytes.fromhex(p["after"])
@@ -37,6 +35,40 @@ def verify_0100(body: bytes):
                 f"0x0100 patch {p['name']} @ 0x{p['va']:08x}: expected {want.hex()}, got {got.hex()}"
             )
     print(f"  [PASS] 0x0100: all {len(b.E148_MAIN_PATCHES)} MN10300 patch sites verified")
+
+    omk_after_hits = 0
+    omk_before_hits = 0
+    for p in b.OMKIT_LOADER_PATCHES:
+        off = p["va"] - b.BASE_RAM
+        before = bytes.fromhex(p["before"])
+        after = bytes.fromhex(p["after"])
+        got = body[off:off + len(after)]
+        if got == after:
+            omk_after_hits += 1
+        elif got == before:
+            omk_before_hits += 1
+        else:
+            raise AssertionError(
+                f"0x0100 OMKit loader {p['name']} @ 0x{p['va']:08x}: unexpected bytes {got[:16].hex()}..."
+            )
+    n_omk = len(b.OMKIT_LOADER_PATCHES)
+    if omk_after_hits == n_omk:
+        omk_present = True
+    elif omk_before_hits == n_omk:
+        omk_present = False
+    else:
+        raise AssertionError(
+            f"0x0100 OMKit loader is partially applied! after={omk_after_hits}, before={omk_before_hits}"
+        )
+    if expect_enhanced is True and not omk_present:
+        raise AssertionError("Expected --enhanced OMKit loader in 0x0100, but all 4 sites are stock!")
+    if expect_enhanced is False and omk_present:
+        raise AssertionError("Expected clean 0x0100 without OMKit loader, but OMKit loader is present!")
+    state = "ENABLED" if omk_present else "ABSENT (clean)"
+    print(
+        f"  [PASS] 0x0100: OMKit loader (om5m2/fw1100, {n_omk} sites / "
+        f"{b.OMKIT_LOADER_INFO['total_bytes']} B): {state}"
+    )
 
 
 def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
@@ -71,13 +103,9 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
         for pth in ("/etc/init.d/S99oly", "/etc/init.d/wifi", "/usr/bin/blebridge"):
             assert meta[pth]["ftype"] == "-" and meta[pth]["mode"] == 0o755, f"Bad mode at {pth}: {meta[pth]}"
 
-        has_wifi_5g = "/usr/bin/wl_test.orig" in meta
-        if has_wifi_5g:
-            for pth in ("/usr/bin/wl_test", "/usr/bin/wl_test.orig"):
-                assert pth in meta and meta[pth]["ftype"] == "-" and meta[pth]["mode"] == 0o755, (
-                    f"Bad Wi-Fi 5GHz wl_test file at {pth}: {meta.get(pth)}"
-                )
-            print("  [PASS] 0x0106 Wi-Fi 5GHz wl_test wrapper + wl_test.orig metadata verified")
+        assert "/usr/bin/wl_test.orig" not in meta, (
+            "Unexpected /usr/bin/wl_test.orig in 0x0106 (5 GHz belongs in OMKIT/EXT/WIFI5G.OMX, not Flash)"
+        )
 
         hcd_link = meta[f"/lib/firmware/{b.HCD_E148_NAME}"]
         assert hcd_link["ftype"] == "l" and hcd_link["target"] == b.HCD_E144_NAME, f"Bad HCD symlink: {hcd_link}"
@@ -90,13 +118,13 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
             "etc/init.d/S99oly",
             "etc/init.d/wifi",
             "usr/bin/blebridge",
+            "usr/bin/wl_test",
+            "usr/bin/isc_olnet",
             "lib/firmware/cypress/cyfmac43455-sdio.bin",
             "lib/firmware/cypress/cyfmac43455-sdio.clm_blob",
             b.NVRAM_E144_REL,
             f"lib/firmware/{b.HCD_E144_NAME}",
         ]
-        if has_wifi_5g:
-            extract_list += ["usr/bin/wl_test", "usr/bin/wl_test.orig", "usr/bin/isc_olnet"]
         subprocess.run(
             [unsquashfs, "-no-exit-code", "-ignore-errors", "-d", str(ext_p), str(sq_p), *extract_list],
             capture_output=True, text=True, check=False,
@@ -120,42 +148,20 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
         assert got_ble == want_ble, f"blebridge @ 0x{b.BLEBRIDGE_PATCH_OFF:x}: expected {want_ble.hex()}, got {got_ble.hex()}"
         print(f"  [PASS] 0x0106 blebridge @ 0x{b.BLEBRIDGE_PATCH_OFF:x}: {got_ble.hex()} (cmp r3, #49; ble)")
 
-        if has_wifi_5g:
-            wl_path = ext_p / "usr/bin/wl_test"
-            subprocess.run(["sh", "-n", str(wl_path)], check=True)
-            wl_txt = wl_path.read_text("utf-8")
-            assert wl_txt.startswith("#!/bin/sh\n"), "wl_test 5GHz wrapper is not a shell script"
-            for needle in (
-                "ch_sel)",
-                "wl chan_info",
-                "/A Band/",
-                "!/Restricted/",
-                "!/Passive/",
-                "(36|40|44|48)",
-                "5g chosen:",
-                'exit "$CHOSEN"',
-                "exit 11",
-                'exec /usr/bin/wl_test.orig "$@"',
-            ):
-                assert needle in wl_txt, f"wl_test 5GHz wrapper missing {needle!r}"
-            wl_code = "\n".join(ln for ln in wl_txt.splitlines() if not ln.lstrip().startswith("#"))
-            assert "wl scanresults" not in wl_code and "wl scan" not in wl_code, (
-                "wl_test wrapper must not call wl scan/scanresults (brcmfmac dcmd overflow)"
+        # Verify usr/bin/wl_test and usr/bin/isc_olnet remain unmodified stock ELFs
+        wl_bytes = (ext_p / "usr/bin/wl_test").read_bytes()
+        assert wl_bytes[:4] == b"\x7fELF", "usr/bin/wl_test is not stock ELF"
+        got_wl_sha = b.sha256(wl_bytes)
+        assert got_wl_sha == b.STOCK_WL_TEST_SHA256, (
+            f"usr/bin/wl_test SHA-256 mismatch: expected {b.STOCK_WL_TEST_SHA256}, got {got_wl_sha}"
+        )
+        isc_bytes = (ext_p / "usr/bin/isc_olnet").read_bytes()
+        for label, off, want in b.STOCK_ISC_OLNET_NVRAM_FMT:
+            got = isc_bytes[off:off + len(want)]
+            assert got == want, (
+                f"usr/bin/isc_olnet NVRAM {label} @ 0x{off:x}: expected stock {want!r}, got {got!r}"
             )
-            orig_hdr = (ext_p / "usr/bin/wl_test.orig").read_bytes()[:4]
-            assert orig_hdr == b"\x7fELF", "wl_test.orig is not an ELF binary"
-            print(
-                "  [PASS] 0x0106 Wi-Fi 5GHz unlock: wl_test ch_sel picks first active 36/40/44/48 "
-                "(VHT80 seg0=42) via wl chan_info with direct 2.4GHz ch 11 fallback"
-            )
-            isc_bytes = (ext_p / "usr/bin/isc_olnet").read_bytes()
-            for p in b.ISC_OLNET_COUNTRY_PATCHES:
-                off = p["offset"]
-                got = isc_bytes[off:off + len(p["after"])]
-                assert got == p["after"], (
-                    f"isc_olnet NVRAM country patch {p['name']} @ 0x{off:x}: expected {p['after']!r}, got {got!r}"
-                )
-            print("  [PASS] 0x0106 isc_olnet NVRAM country patch verified (ccode=JP, regrev=0)")
+        print("  [PASS] 0x0106 usr/bin/wl_test and usr/bin/isc_olnet unmodified (stock)")
 
         # Verify init scripts
         wifi_p = ext_p / "etc/init.d/wifi"
@@ -186,6 +192,9 @@ def main():
     grp = parser.add_mutually_exclusive_group()
     grp.add_argument("--expect-clean", action="store_true", help="Fail if SD-card diag logging is present")
     grp.add_argument("--expect-diag", action="store_true", help="Fail if SD-card diag logging is missing")
+    egrp = parser.add_mutually_exclusive_group()
+    egrp.add_argument("--expect-enhanced", action="store_true", help="Fail if OMKit loader is missing in 0x0100")
+    egrp.add_argument("--expect-no-enhanced", action="store_true", help="Fail if OMKit loader is present in 0x0100")
     args = parser.parse_args()
 
     bin_path = Path(args.bin_path)
@@ -193,6 +202,7 @@ def main():
         sys.exit(f"ERROR: File not found: {bin_path}")
 
     expect_clean = True if args.expect_clean else (False if args.expect_diag else None)
+    expect_enhanced = True if args.expect_enhanced else (False if args.expect_no_enhanced else None)
     raw = bin_path.read_bytes()
     print(f"Verifying {bin_path} ({len(raw)} B, sha256={b.sha256(raw)})")
 
@@ -218,7 +228,7 @@ def main():
             f"0x0100 internal version mismatch: expected 0x1100 (stock v1.1), got 0x{ver_0100:04x}"
         )
         print(f"  [PASS] 0x0100 internal version preserved: 0x{ver_0100:04x} (v1.1)")
-        verify_0100(by_flag[0x0100]["body"])
+        verify_0100(by_flag[0x0100]["body"], expect_enhanced)
     if 0x0106 in by_flag:
         unsquashfs = b.find_tool("unsquashfs", args.unsquashfs)
         verify_0106(by_flag[0x0106]["body"], unsquashfs, expect_clean)

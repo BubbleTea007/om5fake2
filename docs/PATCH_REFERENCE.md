@@ -11,9 +11,9 @@
 
 | 分区 flags | `E148 v1.1` 装载区间（长度） | `E144 v1.2` 装载区间（长度） | `om5fake2` 输出 |
 |---|---|---|---|
-| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 37 处 MN10300 补丁（`ver=0x1100` 固定） |
+| `0x0100` | `0x40780000..0x41f40000` (`0x17bffc0`) | `0x40780000..0x41f40000` (`0x17bffc0`) | `E148` + 37 处 MN10300 补丁（`ver=0x1100` 固定；`--enhanced` 含 §2.5） |
 | `0x0101` | `0x42140000..0x42d40000` (`0xbfffc0`) | `0x42140000..0x42ea0000` (`0xd5ffc0`) | 原样保留 `E148` |
-| `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + 重打包 `part[9]` SquashFS（`--enhanced` 含 §4.5） |
+| `0x0106` | `0x42d40000..0x455e0000` (`0x289ffc0`) | `0x42ea0000..0x45a40000` (`0x2b9ffc0`) | `E148` + 重打包 `part[9]` SquashFS（纯净，不含 5 GHz 补丁） |
 | `0x0102` | `0x45c20000..0x46620000` (`0x9fffc0`) | `0x45cc0000..0x463c0000` (`0x6fffc0`) | `E148` 裁剪空零至 `0x45c20000..0x46360000` (`0x73ffc0`) |
 | `0x010e` | `load=0x00000000` (`0x3ffc0`) | `load=0x00000000` (`0x3ffc0`) | **始终省略** |
 
@@ -92,6 +92,19 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
 
 完整逐字节定义见 [scripts/build_om5fake2.py](../scripts/build_om5fake2.py) 中的 `E148_MAIN_PATCHES`。
 
+### 2.5 可选 `--enhanced`：OMKit 加载器补丁（4 处，363 B）
+
+来自 `om5m2/fw1100` release `patch.json`，全部位于未压缩区且与 `E148_MAIN_PATCHES` 零重叠：
+
+| 名称 | VA | 偏移 | 长度 | Before | After |
+|---|---:|---:|---:|---|---|
+| `omk_site_hook` | `0x601b1362` | `0x190342` | 5 B | `cf20f8fefc` | `dc5ee13f00` |
+| `omk_site_trampoline` | `0x605af4c0` | `0x58e4a0` | 42 B | `ff` × 42 | `cff8f2e4...821ec0ff` |
+| `omk_hook` | `0x605af510` | `0x58e4f0` | 312 B | `ff` × 312 | `fccc4200...4e007200` |
+| `omk_data` | `0x615ee7c0` | `0x15cd7a0` | 4 B | `ffffffff` | `00000000` |
+
+完整逐字节定义见 [scripts/build_om5fake2.py](../scripts/build_om5fake2.py) 中的 `OMKIT_LOADER_PATCHES`；`build_manifest.json` 在 `--enhanced` 模式下记录顶层 `enhanced_enabled: true` 及 `omkit_loader`（`platform`、`build`、`patch_count`、`total_bytes`）。
+
 ---
 
 ## 3. `0x0102` 裁剪几何
@@ -152,31 +165,37 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
   - `S99oly` 追加写入 `C:/ARMS99.TXT`（`uname -a`、`lsmod`、固件目录、`dmesg`）。
   - `wifi` 将 `blebridge` 重定向至 `/tmp/ble.log`，并在 `+8s` 写入 `C:/ARMBOOT.TXT`（`ps`、`ifconfig -a`、`hostapd_cli status`、`/etc/hostapd.conf`、`hostapd` 运行状态、`wl_test*` 与 `/tmp/wl_test.log`、`wl status/chan_info/bss`、NVRAM 末尾、`/proc/net/wireless`、`dmesg` 末尾、`/tmp/ble.log`、`syslog`）。
 
-### 4.5 可选增强 `--enhanced`：Wi-Fi 5 GHz 补丁
+### 4.5 `usr/bin/wl_test` 与 `usr/bin/isc_olnet`（保持原厂未修改）
 
-#### 4.5.1 `/usr/bin/wl_test` 与 `/usr/bin/wl_test.orig`
+`--enhanced` 已不再修改 `0x0106` SquashFS；离线校验器强制确认：
 
-- 原 ELF 改名为 `/usr/bin/wl_test.orig`（`0755`，`9,516` B，SHA-256 `0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b`）。
-- 新 `/usr/bin/wl_test`（`0755` shell 脚本）：
-  - `ch_sel`：`wl down` → `wl up` → `wl chan_info` 匹配 `/^Channel[ \t]+(36|40|44|48)[ \t]/ && /A Band/ && !/Restricted/ && !/Passive/` 取首个信道 `exit "$CHOSEN"`；无匹配则直接 `exit 11`。
-  - 其他参数：`exec /usr/bin/wl_test.orig "$@"`。
-- 干净版 SHA-256：`68c81b9fab3598986e4575302b0ad26ba870d921e32e6d95c89fc138c8df5c38`
-- `--diag` 版 SHA-256：`5215e15c47092f085af1f9ccde4832d52ee9ea74a2b7cc4a030f29311c5472de`
-
-#### 4.5.2 `/usr/bin/isc_olnet` 补丁
-
-| 偏移 | Before | After | 说明 |
-|---:|---|---|---|
-| `0x0f860` | `63636f64653d25730d0a0000`（`ccode=%s\r\n\0\0`） | `63636f64653d4a500d0a0000`（`ccode=JP\r\n\0\0`） | 固定写入 `ccode=JP` |
-| `0x0f86c` | `7265677265763d25640d0a00`（`regrev=%d\r\n\0`） | `7265677265763d300d0a0000`（`regrev=0\r\n\0\0`） | 固定写入 `regrev=0` |
-
-- 补丁后 `/usr/bin/isc_olnet` SHA-256：`ecc2bddd87dccb1742e072c00ad3962c4296ee0b27af039c2a6e1f00874d4539`。
-- 生成 `/etc/hostapd.conf` 关键字段：`interface=wlan0`、`driver=nl80211`、`ieee80211n=1`、`ieee80211ac=1`、`wmm_enabled=1`、`ieee80211d=1`、`ieee80211h=1`、`country_code=JP`、`hw_mode=a`、`channel=<36|40|44|48>`、`vht_oper_chwidth=1`、`vht_oper_centr_freq_seg0_idx=42`、`ht_capab=[HT40-][HT40+][SHORT-GI-20][SHORT-GI-40]`、`vht_capab=[SHORT-GI-80]`。
-- `build_manifest.json` 记录键：顶层 `enhanced_enabled`，`squashfs_repack.wifi_5g` 下记录 `wl_test_script_sha256`、`wl_test_orig`、`isc_olnet_sha256`、`isc_olnet_patches`、`fallback_2g`。
+- 不存在 `/usr/bin/wl_test.orig`；
+- `/usr/bin/wl_test` 为原厂 ELF（SHA-256 `0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b`）；
+- `/usr/bin/isc_olnet` 偏移 `0x0f860` 保持 `ccode=%s\r\n\0\0`，偏移 `0x0f86c` 保持 `regrev=%d\r\n\0`。
 
 ---
 
-## 5. 保护区清单（`E144_GUARDS`）
+## 5. `WIFI5G.OMX` 平台扩展规格
+
+源码位于 [extensions/wifi5g/](../extensions/wifi5g/)，通过 OMKit `tools/mkmod.py --ext` 编译为第三方平台扩展：
+
+- **平台标签 / API 级别**：`om5m2 fw1100`，extension API level `1`（`OMX_THIRD_PARTY` 标志置位）
+- **文件大小 / SHA-256（v1.0 release）**：`1,696` B / `4f37bc1da6351a38d298f85fb3f732cf4cfc12a99fb0762acce12437437abc12`
+- **声明资源（`res/claims.txt`）**：
+  - `word 0x615352c4 0x00005a58` — 国家码字面量 `"XZ\0\0"`（由 `0x6142b6d4` 拷贝至 `0xa277bae5`）
+  - `jump 0x6142b606 fc 8f 94 bb 77 a2` — AP 信道写入 `movhu d3, (0xa277bb94)`，返回地址 `0x6142b60c`（`hookcheck.py rc=0`，6 B 未跨 16 B cache line）
+  - `memory 8192`
+- **运行时行为**：
+  - `wifi5g_select_ch(d3)` 在 `channel != 0` 且处于 AP 模式（`*(u32 *)0xa277bac8` 为 `2` 或 `5`，或原值 `d3 == 0`）时返回配置信道；
+  - `channel >= 35` 时原厂 `0x6142a87c` 自动将频段标志 `*(u8 *)0xa277bb99` 置 `1`；`channel != 0` 时原厂 `isc_olnet` 跳过 `/usr/bin/wl_test ch_sel` 并原生生成 802.11ac VHT80（`seg0=42`）`hostapd.conf`。
+- **`OMKIT.INI` 配置键**：
+  - `[extensions]` `WIFI5G = on`
+  - `[WIFI5G]` `ccode = JP`（2 位 ASCII 字母，默认 `JP`）
+  - `[WIFI5G]` `channel = 36`（支持 `0` / `1..13` / `36` / `40` / `44` / `48`，默认 `36`）
+
+---
+
+## 6. 保护区清单（`E144_GUARDS`）
 
 | 保护区 | 起始地址 | 结束地址 |
 |---|---:|---:|

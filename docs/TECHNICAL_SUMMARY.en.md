@@ -67,28 +67,30 @@ For exact addresses, offsets, patch bytes, SquashFS parameters, and SHA-256 chec
 
 ---
 
-## 3. Optional Enhancement (`--enhanced`): Wi-Fi 5 GHz / 802.11ac VHT80 Unlock
+## 3. Optional Enhancement (`--enhanced`): OMKit Loader & `WIFI5G.OMX` RAM Extension
 
 > Off by default; active only with `--enhanced`, leaving minimal-diff default builds unchanged.
 
-- **Hardware prerequisite**: Relies on the **Murata Type 1MW / CYW43455** dual-band 802.11ac module fitted to `E144`; does **not** apply to 2.4 GHz-only **OM-5 Mark II (`E148`)** hardware.
+- **Why `--enhanced` targets OMKit instead of patching `0x0106` in Flash**:
+  - The earlier approach replaced `/usr/bin/wl_test` and patched `/usr/bin/isc_olnet` inside the `0x0106` SquashFS, increasing Flash divergence and making country/channel settings harder to toggle.
+  - Embedding only the **OMKit (`om5m2/fw1100` release)** SD-card extension loader in uncompressed `0x0100` keeps `0x0106` completely stock. Removing the SD card or disabling the extension restores clean `om5fake2` with zero extra Flash risk.
+  - Audit confirms **zero overlap and zero conflict** between `om5fake2`'s 37 hardware-adaptation patches and OMKit's 30 fingerprints, 4 loader sites, and 80 runtime hook/data spans. `DSP` and `KEY_OK`/`KEY_INFO` match `om5m2`, and `CP` defaults to exposure compensation (`+/-`) on `E144`, enabling `LIVEND` (up to ND64), `FILMLOOK`, and `CREATPRF` out of the box.
 
-  | Body | Wireless module / chip | RF capability |
-  |---|---|---|
-  | OM-5 Mark I (`E144`) | Murata Type 1MW / CYW43455 | Dual-band 2.4/5 GHz, 802.11a/b/g/n/ac, 1×1 SISO, up to 80 MHz / 433.3 Mbps PHY |
-  | OM-5 Mark II (`E148`) | Murata Type 1YN / CYW43439 | 2.4 GHz only, 802.11b/g/n; no 5 GHz RF |
+- **How `WIFI5G.OMX` unlocks Wi-Fi 5 GHz / 802.11ac VHT80 purely in RAM**:
+  - **Hardware prerequisite**: Relies on the **Murata Type 1MW / CYW43455** dual-band 802.11ac module fitted to `E144`; does **not** apply to 2.4 GHz-only **OM-5 Mark II (`E148`)** hardware.
 
-- **Unlock rationale & stock blockers**:
-  - `E148`'s `isc_olnet` already contains a full 5 GHz VHT80 `hostapd` generator (automatically emitting `hw_mode=a`, `ieee80211ac=1`, `vht_oper_chwidth=1`, `vht_oper_centr_freq_seg0_idx=42` when AP channel `> 14`).
-  - Stock firmware stays on 2.4 GHz for two reasons: (1) when main firmware sends `channel=0`, stock `wl_test ch_sel` targets only 2.4 GHz channels; (2) main firmware sends `ccode=XZ`, under which the 43455 CLM marks 5 GHz channels `Restricted, Passive`, causing AP startup to fail with `SET SSID error (-52)`.
-  - Pinning `isc_olnet`'s runtime NVRAM country write to `JP/0` (matching the existing `country_code=JP` hostapd template) and replacing `wl_test ch_sel` to pick an active non-DFS 5 GHz channel unlocks VHT80 cleanly.
-- **Why `wl scanresults` is skipped and fallback uses direct `exit 11`**:
-  - `E148`'s `wlarm_le` requests a `130048 B` return buffer for `wl scanresults`, exceeding `brcmfmac`'s `nl80211` vendor dcmd limit (`oversize return buffer 130048`). Disassembly confirms **stock `wl_test.orig` hits the exact same error, writes an empty file, and always returns channel `11`**.
-  - All four non-DFS `JP` channels (`36/40/44/48`) **share the same 80 MHz VHT80 block (`seg0=42`)**, so AP-count selection provides no real spectrum separation while wasting ~2–3 s and emitting a kernel error.
-  - Using `wl chan_info` directly and falling back directly with `exit 11` matches stock behavior while eliminating both the delay and kernel warning. Switching to event-stream scanning (`wl escanresults`) only becomes worthwhile if a future region unlocks a separate 80 MHz block such as UNII-3 (`149–161`).
+    | Body | Wireless module / chip | RF capability |
+    |---|---|---|
+    | OM-5 Mark I (`E144`) | Murata Type 1MW / CYW43455 | Dual-band 2.4/5 GHz, 802.11a/b/g/n/ac, 1×1 SISO, up to 80 MHz / 433.3 Mbps PHY |
+    | OM-5 Mark II (`E148`) | Murata Type 1YN / CYW43439 | 2.4 GHz only, 802.11b/g/n; no 5 GHz RF |
+
+  - **Stock blockers**: `E148` main firmware supplies `ccode=XZ` (marking 5 GHz channels `Restricted, Passive` in the 43455 CLM) and AP `channel=0` (making `isc_olnet` invoke `/usr/bin/wl_test ch_sel`, which hits a `wl scanresults` buffer overflow under `brcmfmac` and always falls back to 2.4 GHz channel 11).
+  - **RAM-only bypass**: `WIFI5G.OMX` performs two brokered RAM edits at boot: (1) overrides the `ccode` literal from `XZ` to the configured `OMKIT.INI` code (default `JP`); (2) sets the AP channel store to the configured channel (default `36`). With `channel >= 35`, stock main firmware raises the 5 GHz band flag automatically; with `channel != 0`, stock `isc_olnet` **skips `wl_test ch_sel` entirely** and generates `hw_mode=a`, `ieee80211ac=1`, `vht_oper_chwidth=1` (VHT80) natively.
+  - **Extensibility**: Future unlocks such as re-enabling the hidden mechanical `10 fps` Continuous-H mode can also ship as `.OMX` RAM extensions without modifying Flash.
+
 - **Known limits**:
-  - Regulatory domain is currently fixed to `JP` with non-DFS channels `36/40/44/48`; indoor-use and TX-power rules vary by country, so regional configuration is recommended before broad release.
-  - No signed `regulatory.db` ships in rootfs, so `failed to load regulatory.db` appears in dmesg without affecting the `brcmfmac` + NVRAM `ccode=JP` path.
+  - Supported non-DFS 5 GHz channels are `36/40/44/48` (shared 80 MHz `seg0=42` block) with default country code `JP`; regulatory rules vary by region and can be changed in `OMKIT.INI` (or set `channel = 0` for stock auto).
+  - No signed `regulatory.db` ships in rootfs, so `failed to load regulatory.db` appears in dmesg without affecting the `brcmfmac` + NVRAM country-code path.
   - `hostapd` spends ~8 s in `HT_SCAN` before reporting `AP-ENABLED`.
 
 ---
@@ -104,9 +106,9 @@ For exact addresses, offsets, patch bytes, SquashFS parameters, and SHA-256 chec
 | Adapted | ARM wireless firmware, `blebridge` & `mn-sdmmc` | Hybrid firmware for ABI/RF, extended timeout for larger `.hcd`, deferred `modprobe` for first-connect |
 | Reused | Linux kernel / DTB / `brcmfmac` / USB-C PD stack | Reused directly from `E148` |
 | Compatible | Physical `CP` button | Maps by default to the exposure compensation (`+/-`) button on `E144` |
-| Optional (`--enhanced`) | Wi-Fi 5 GHz / 802.11ac VHT80 | Unlocks `E144` 43455 dual-band hardware; streamlined `wl chan_info` + direct `exit 11` fallback |
+| Optional (`--enhanced`) | OMKit loader + `WIFI5G.OMX` | Loads `CREATPRF`/`FILMLOOK`/`LIVEND` and 5 GHz VHT80 in RAM; `0x0106` stays clean |
 | Future work | `Micro-USB` vs `USB-C` | Check charging and MTP/PTP edge cases without a physical PD controller |
 | Future work | Sensor calibration & long-term power | Level accuracy/axes, burst shooting, and BT sleep/wake draw |
-| Future work | Future releases & ecosystem | Track `E148` v1.2+ relocation and `omkit` integration |
+| Future work | Extension ecosystem & updates | Track `E148` v1.2+ relocation; explore `.OMX` plugins such as mechanical 10 fps |
 
 > For ongoing ARM Linux or wireless investigation, pass `--diag` at build time to enable non-blocking SD-card logging (`C:/ARMS99.TXT` and `C:/ARMBOOT.TXT`).

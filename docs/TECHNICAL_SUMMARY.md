@@ -67,28 +67,30 @@
 
 ---
 
-## 3. 可选增强（`--enhanced`）：Wi-Fi 5 GHz / 802.11ac VHT80 解锁
+## 3. 可选增强（`--enhanced`）：OMKit 加载器与 `WIFI5G.OMX` 纯 RAM 扩展
 
 > 默认关闭，仅在传参 `--enhanced` 时生效，不影响最小差异默认构建。
 
-- **硬件前提**：本增强依赖 `E144` 原机搭载的 **Murata Type 1MW / CYW43455** 双频 802.11ac 硬件，不适用于仅支持 2.4 GHz 的 **OM-5 Mark II（`E148`）** 原机。
+- **为什么将 `--enhanced` 留给 OMKit 而不在 Flash 中改写 `0x0106`**：
+  - 早期方案需要在 `0x0106` SquashFS 中替换 `/usr/bin/wl_test` 并就地修补 `/usr/bin/isc_olnet`，不仅增加了 Flash 定制项，也难以按需开关或调整国家码/信道。
+  - 改为仅在 `0x0100` 未压缩区嵌入 **OMKit (`om5m2/fw1100` release)** SD 卡插件加载器，保持 `0x0106` 完全纯净。拔出 SD 卡或关闭配置即恢复纯净 `om5fake2`，零额外 Flash 风险。
+  - 经核对，OMKit 的 30 处指纹、4 处加载器位置及 80 处运行时 hook/数据区与 `om5fake2` 的 37 处底层硬件适配补丁**零重叠、零冲突**；其 `DSP`、`KEY_OK`/`KEY_INFO` 亦完全一致，`CP` 键在 `E144` 上默认映射至曝光补偿键（`+/-`），可直接驱动 `LIVEND`（最高 ND64）、`FILMLOOK` 与 `CREATPRF`。
 
-  | 机身 | 无线模块 / 芯片 | 射频能力 |
-  |---|---|---|
-  | OM-5 Mark I（`E144`） | Murata Type 1MW / CYW43455 | 2.4/5 GHz 双频，802.11a/b/g/n/ac，1×1 SISO，最高 80 MHz / 433.3 Mbps PHY |
-  | OM-5 Mark II（`E148`） | Murata Type 1YN / CYW43439 | 仅 2.4 GHz，802.11b/g/n；无 5 GHz 射频 |
+- **`WIFI5G.OMX` 如何纯 RAM 解锁 Wi-Fi 5 GHz / 802.11ac VHT80**：
+  - **硬件前提**：依赖 `E144` 原机搭载的 **Murata Type 1MW / CYW43455** 双频 802.11ac 硬件，不适用于仅支持 2.4 GHz 的 **OM-5 Mark II（`E148`）** 原机。
 
-- **解锁动机与原厂阻塞点**：
-  - `E148` 的 `isc_olnet` 已内置完整的 5 GHz VHT80 `hostapd` 配置生成分支（AP 信道 `> 14` 即自动启用 `hw_mode=a`、`ieee80211ac=1`、`vht_oper_chwidth=1`、`vht_oper_centr_freq_seg0_idx=42`）。
-  - 原厂默认仅运行在 2.4 GHz 的原因有二：(1) 主固件传入 `channel=0` 时，原厂 `wl_test ch_sel` 只在 2.4 GHz 信道中挑选；(2) 主固件下发 `ccode=XZ`，在 43455 CLM 中将 5 GHz 信道标记为 `Restricted, Passive`，导致启动 AP 报 `SET SSID error (-52)`。
-  - 因此将 `isc_olnet` 运行时追加写入 NVRAM 的区域码固定为 `JP/0`（与 `hostapd` 模板原有的 `country_code=JP` 一致），并替换 `wl_test` 的 `ch_sel` 分支以选取活动的非 DFS 5 GHz 信道。
-- **跳过 `wl scanresults` 并直接 `exit 11` 回退的动机**：
-  - `E148` 的 `wlarm_le` 执行 `wl scanresults` 时会向 `brcmfmac` 的 `nl80211` vendor dcmd 请求 `130048 B` 缓冲，超过内核驱动上限并报 `oversize return buffer 130048`；反汇编确认**原厂 `wl_test.orig` 同样因此写出 0 字节空文件并固定返回信道 `11`**。
-  - 当前 `JP` 监管域下可选的非 DFS 信道 `36/40/44/48` **全部共用同一个 80 MHz VHT80 频块（`seg0=42`）**，扫描计数在当前频段下没有实际频谱避让收益，却白白多花约 2–3 秒并产生内核报错。
-  - 因此改为仅用 `wl chan_info` 检查 `36/40/44/48` 中首个活动非 `Restricted/Passive` 信道并直接返回；若不可用则直接 `exit 11` 回退 2.4 GHz（与原厂结果等价且更快）。仅在未来扩展至支持 UNII-3（149–161，第二块独立 80 MHz 频段）的区域时，才需要考虑改用 `wl escanresults` 事件流做跨频块扫描。
+    | 机身 | 无线模块 / 芯片 | 射频能力 |
+    |---|---|---|
+    | OM-5 Mark I（`E144`） | Murata Type 1MW / CYW43455 | 2.4/5 GHz 双频，802.11a/b/g/n/ac，1×1 SISO，最高 80 MHz / 433.3 Mbps PHY |
+    | OM-5 Mark II（`E148`） | Murata Type 1YN / CYW43439 | 仅 2.4 GHz，802.11b/g/n；无 5 GHz 射频 |
+
+  - **原厂阻塞点**：`E148` 主固件下发 `ccode=XZ`（导致 43455 CLM 将 5 GHz 信道标记为 `Restricted, Passive`）且 AP `channel=0`（触发 `isc_olnet` 调用 `/usr/bin/wl_test ch_sel`，而后者在 `brcmfmac` 上遇到 `wl scanresults` 缓冲溢出后固定回退 2.4 GHz 信道 11）。
+  - **无痛绕过机制**：`WIFI5G.OMX` 启动时仅通过 OMKit hook broker 在 RAM 中做两件事：(1) 将国家码字面量从 `XZ` 改为 `OMKIT.INI` 配置值（默认 `JP`）；(2) 在主固件写入 AP 信道时将其设为配置信道（默认 `36`）。当 `channel >= 35` 时，原厂主固件会自动置位 5 GHz 频段标志；当 `channel != 0` 时，原厂 `isc_olnet` **直接跳过 `wl_test ch_sel`** 并原生生成 `hw_mode=a` + `ieee80211ac=1` + `vht_oper_chwidth=1`（VHT80）的 `hostapd` 配置。
+  - **可扩展性**：后续诸如解锁被 `E148` 隐藏的机械快门 `10 fps`（连拍 H）等能力，也可按同样的 `.OMX` 插件方式在 RAM 中实现，无需再修改 Flash 固件。
+
 - **已知限制**：
-  - 当前区域码固定为 `JP`、信道限定为非 DFS `36/40/44/48`；不同国家/地区的室内使用与发射功率合规要求不同，正式分发前需按区域配置。
-  - rootfs 未内置签名 `regulatory.db`，内核日志会有 `failed to load regulatory.db` 警告，但不影响 `brcmfmac` + NVRAM `ccode=JP` 路径。
+  - 当前预设非 DFS 信道为 `36/40/44/48`（共用 80 MHz `seg0=42` 频块），国家码默认为 `JP`；不同国家/地区的室内使用与发射功率合规要求不同，可在 `OMKIT.INI` 中自行调整或设 `channel = 0` 回退原厂自动选择。
+  - rootfs 未内置签名 `regulatory.db`，内核日志会有 `failed to load regulatory.db` 警告，但不影响 `brcmfmac` + NVRAM 国家码路径。
   - `hostapd` 启动后约需 8 秒完成 `HT_SCAN` 才进入 `AP-ENABLED`。
 
 ---
@@ -104,9 +106,9 @@
 | 已适配 | ARM 无线固件、`blebridge` 与 `mn-sdmmc` | 混搭固件解决驱动/射频 ABI，加长超时适配大 `.hcd`，延迟 `modprobe` 修复首次连接超时 |
 | 兼容共用 | Linux 内核 / DTB / `brcmfmac` / USB-C PD 栈 | 直接复用 `E148` 实现 |
 | 兼容映射 | 物理 `CP` 按键 | 在 `E144` 上默认映射至曝光补偿键（`+/-`），可正常使用 |
-| 可选（`--enhanced`） | Wi-Fi 5 GHz / 802.11ac VHT80 | 解锁 `E144` 43455 双频硬件；精简 `wl chan_info` + 直接 `exit 11` 回退 |
+| 可选（`--enhanced`） | OMKit 加载器 + `WIFI5G.OMX` | 纯 RAM 加载 `CREATPRF`/`FILMLOOK`/`LIVEND` 及 5 GHz VHT80 插件，`0x0106` 保持纯净 |
 | 后续方向 | `Micro-USB` vs `USB-C` | 核对无物理 PD 控制器时的充电与 MTP/PTP 边界行为 |
 | 后续方向 | 传感器标定与长期功耗 | 电子水平仪精度/轴向、高速连拍与蓝牙休眠唤醒功耗 |
-| 后续方向 | 新版本与生态整合 | 跟踪未来 `E148` v1.2+ 适配与 `omkit` 集成 |
+| 后续方向 | 插件生态与新版本 | 跟踪未来 `E148` v1.2+ 适配，探索机械快门 10 fps 连拍等 `.OMX` 插件 |
 
 > 后续研究如需采集 ARM Linux 或无线运行时信息，可在构建时追加 `--diag` 开启非阻塞 SD 卡日志输出（`C:/ARMS99.TXT` 与 `C:/ARMBOOT.TXT`）。

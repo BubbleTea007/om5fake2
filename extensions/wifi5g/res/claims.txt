@@ -1,0 +1,4 @@
+# WIFI5G's claims for om5m2 fw1100 (verified via omkit hookcheck.py: rc=0)
+word   0x615352c4  0x00005a58          # wifi ccode literal "XZ\0\0" (copied by 0x6142b6d4 to 0xa277bae5)
+jump   0x6142b606  fc 8f 94 bb 77 a2   # wifi AP channel store: movhu d3, (0xa277bb94), 6B within 16B icache line
+memory 8192
