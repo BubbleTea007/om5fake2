@@ -12,7 +12,7 @@
 - **IO 扩展芯片 `PER_IOEXP` 驱动替换**（`TCA6408A 0x40` → `BU18508 0x1C`，9 处）
 - **ARM Linux `0x0106` SquashFS 无线固件替换与 `mn-sdmmc` 延迟加载**（Infineon `cyfmac43455-sdio` + 原厂 `E144` NVRAM/`.hcd` + 2 个符号链接 + `/etc/init.d/wifi`）
 - **蓝牙 `usr/bin/blebridge` 超时补丁**（4 字节）
-- **可选增强 `--enhanced`（默认关闭）**：在 `0x0100` 嵌入 **OMKit (`om5m2/fw1100` release)** SD 卡插件加载器（4 处，363 B；`0x0106` 保持纯净），可免刷机加载 `LIVEND`、`FILMLOOK`、`CREATPRF` 及本仓库自带的 `WIFI5G.OMX`（纯 RAM 解锁 Wi-Fi 5 GHz / 802.11ac VHT80）
+- **可选增强 `--enhanced`（默认关闭）**：在 `0x0100` 嵌入 **OMKit (`om5m2/fw1100` release)** SD 卡插件加载器（4 处，363 B；`0x0106` 保持纯净），可免刷机加载 `LIVEND`、`FILMLOOK`、`CREATPRF` 及本仓库自带的 `WIFI5G.OMX`（纯 RAM 解锁 Wi-Fi 5 GHz / 802.11ac VHT80）与 `SHUTTER.OMX`（纯 RAM 解锁机械连拍 `10 fps`、ProCap L 全镜头、ProCap 预拍最高 `32` 张）
 
 ## 真机验证状态
 
@@ -24,6 +24,7 @@
 | 加速度计（`LSM6DS3/L 0x6a`）& 声音区（`SOUND.BIN`） | ✅ 正常 |
 | Wi-Fi（开机首次连接、OI.Share 控制与原图下载） | ✅ 正常 |
 | Wi-Fi 5 GHz / VHT80（`WIFI5G.OMX`，仅 E144） | ✅ 正常（802.11ac / `433.3 Mbps` PHY） |
+| 快门与 ProCap（`SHUTTER.OMX`：机械连拍 `10 fps` / ProCap L 全镜头 / 预拍 `32` 张 + 拔卡回退） | ✅ 正常 |
 | OMKit 加载器（`--enhanced`）+ `CREATPRF`/`FILMLOOK`/`LIVEND` | ✅ 正常（`ND32`/`ND64`、`FILMLOOK` 实拍通过） |
 | 蓝牙发现 / 配对 / 断开 | ✅ 正常 |
 
@@ -77,7 +78,7 @@ python3 scripts/build_om5fake2.py --diag
 
 自定义路径参数：`--e148`、`--e144`、`--ifx-dir`、`--out-dir`。
 
-#### 可选：编译 `WIFI5G.OMX` 插件（纯 RAM 5 GHz 解锁）
+#### 可选：编译 `WIFI5G.OMX` / `SHUTTER.OMX` 插件（纯 RAM 扩展）
 
 需 `mn10300-elf` 工具链、Python 3.10+ 及 OMKit 源码树：
 
@@ -86,17 +87,28 @@ make -C extensions/wifi5g \
   OMKIT_DIR=/path/to/omkit \
   TC=/path/to/mn10300/bin/mn10300-elf- \
   PYTHON=python3.13
+
+make -C extensions/shutter \
+  OMKIT_DIR=/path/to/omkit \
+  TC=/path/to/mn10300/bin/mn10300-elf- \
+  PYTHON=python3.13
 ```
 
-将生成的 `WIFI5G.OMX` 放入 SD 卡 `OMKIT/EXT/WIFI5G.OMX`，并在 `OMKIT/OMKIT.INI` 中添加：
+将生成的 `WIFI5G.OMX` 与 `SHUTTER.OMX` 放入 SD 卡 `OMKIT/EXT/`，并在 `OMKIT/OMKIT.INI` 中添加：
 
 ```ini
 [extensions]
 WIFI5G = on
+SHUTTER = on
 
 [WIFI5G]
 ccode = JP
 channel = 36
+
+[SHUTTER]
+mech_fps = 10
+procap_all_lens = 1
+procap_pre = 32
 ```
 
 ### 2. 离线校验

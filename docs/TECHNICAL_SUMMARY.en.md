@@ -67,7 +67,7 @@ For exact addresses, offsets, patch bytes, SquashFS parameters, and SHA-256 chec
 
 ---
 
-## 3. Optional Enhancement (`--enhanced`): OMKit Loader & `WIFI5G.OMX` RAM Extension
+## 3. Optional Enhancement (`--enhanced`): OMKit Loader, `WIFI5G.OMX` & `SHUTTER.OMX`
 
 > Off by default; active only with `--enhanced`, leaving minimal-diff default builds unchanged.
 
@@ -86,7 +86,14 @@ For exact addresses, offsets, patch bytes, SquashFS parameters, and SHA-256 chec
 
   - **Stock blockers**: `E148` main firmware supplies `ccode=XZ` (marking 5 GHz channels `Restricted, Passive` in the 43455 CLM) and AP `channel=0` (making `isc_olnet` invoke `/usr/bin/wl_test ch_sel`, which hits a `wl scanresults` buffer overflow under `brcmfmac` and always falls back to 2.4 GHz channel 11).
   - **RAM-only bypass**: `WIFI5G.OMX` performs two brokered RAM edits at boot: (1) overrides the `ccode` literal from `XZ` to the configured `OMKIT.INI` code (default `JP`); (2) sets the AP channel store to the configured channel (default `36`). With `channel >= 35`, stock main firmware raises the 5 GHz band flag automatically; with `channel != 0`, stock `isc_olnet` **skips `wl_test ch_sel` entirely** and generates `hw_mode=a`, `ieee80211ac=1`, `vht_oper_chwidth=1` (VHT80) natively.
-  - **Extensibility**: Future unlocks such as re-enabling the hidden mechanical `10 fps` Continuous-H mode can also ship as `.OMX` RAM extensions without modifying Flash.
+  - **Extensibility**: The same `.OMX` extension mechanism carries additional RAM-only unlocks (such as `SHUTTER.OMX` in this repository) without further Flash modifications.
+
+- **How `SHUTTER.OMX` unlocks mechanical `10 fps` and ProCap capabilities purely in RAM**:
+  - **Mechanical sequential `10 fps` (`id=428`)**: The `E144` physical shutter is factory-rated at `10 fps`. Stock `E148` already unified mechanical sequential into Drive Mode `val=11` with all `1..10 fps` popup labels, a `10.0 fps` engine ceiling, and automatic promotion to high-speed `burst_mode = 2` at `9–10 fps` (or `0` max), capping only `id=428`'s range descriptor at `6 fps`. Extending that descriptor restores native `10 fps` cleanly without missing drive-mode icons.
+  - **ProCap L all-lens (`id=1432`)**: Stock `E148` gates ProCap L behind a single PRO-lens whitelist check. Keeping the stock lens query call while forcing the check result in RAM and refreshing once at boot unlocks ProCap L on Panasonic, Sigma, and non-PRO Olympus MFT lenses (electronic shutter, zero mechanical wear).
+  - **ProCap pre-shutter buffer (`id=1191` / `1192`)**: Stock menus cap pre-shutter frames at `14`, even though `zero_time_buffering_queue` allocates `33` slots, popup strings `0..99` already exist, and the enqueue path dynamically queries free DRAM capture buffers per frame to drop the oldest entry without OOMing. Extending up to `32` safely utilizes the existing pool.
+  - **Safety & fallback**: Hard-clamped to `mech_fps <= 10` (never overclocks mechanical curtains) and `procap_pre <= 32`; removing the SD card or setting `SHUTTER = off` restores stock descriptors cleanly, verified in both `om-emu` and on real hardware.
+  - **Omitted**: Anti-Shock `0s` / EFCS (`id=166`) is omitted because `E148` stripped `id=166` from composite `id=3265` columns and left minimal low-level references, making it far riskier and less certain.
 
 - **Known limits**:
   - Supported non-DFS 5 GHz channels are `36/40/44/48` (shared 80 MHz `seg0=42` block) with default country code `JP`; regulatory rules vary by region and can be changed in `OMKIT.INI` (or set `channel = 0` for stock auto).
@@ -106,9 +113,9 @@ For exact addresses, offsets, patch bytes, SquashFS parameters, and SHA-256 chec
 | Adapted | ARM wireless firmware, `blebridge` & `mn-sdmmc` | Hybrid firmware for ABI/RF, extended timeout for larger `.hcd`, deferred `modprobe` for first-connect |
 | Reused | Linux kernel / DTB / `brcmfmac` / USB-C PD stack | Reused directly from `E148` |
 | Compatible | Physical `CP` button | Maps by default to the exposure compensation (`+/-`) button on `E144` |
-| Optional (`--enhanced`) | OMKit loader + `WIFI5G.OMX` | Loads `CREATPRF`/`FILMLOOK`/`LIVEND` and 5 GHz VHT80 in RAM; `0x0106` stays clean |
+| Optional (`--enhanced`) | OMKit loader + `WIFI5G.OMX` + `SHUTTER.OMX` | Loads `CREATPRF`/`FILMLOOK`/`LIVEND`, 5 GHz VHT80, and shutter/ProCap unlocks in RAM; `0x0106` stays clean |
 | Future work | `Micro-USB` vs `USB-C` | Check charging and MTP/PTP edge cases without a physical PD controller |
 | Future work | Sensor calibration & long-term power | Level accuracy/axes, burst shooting, and BT sleep/wake draw |
-| Future work | Extension ecosystem & updates | Track `E148` v1.2+ relocation; explore `.OMX` plugins such as mechanical 10 fps |
+| Future work | Extension ecosystem & updates | Track `E148` v1.2+ relocation and explore additional `.OMX` extensions |
 
 > For ongoing ARM Linux or wireless investigation, pass `--diag` at build time to enable non-blocking SD-card logging (`C:/ARMS99.TXT` and `C:/ARMBOOT.TXT`).

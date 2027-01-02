@@ -12,7 +12,7 @@ Retains the `E148` main firmware code, `Linux 5.10.197` kernel, `brcmfmac v5.15.
 - **IO expander `PER_IOEXP` driver replacement** (`TCA6408A 0x40` → `BU18508 0x1C`, 9 sites)
 - **ARM Linux `0x0106` SquashFS wireless firmware replacement & deferred `mn-sdmmc`** (Infineon `cyfmac43455-sdio` + stock `E144` NVRAM/`.hcd` + 2 symlinks + `/etc/init.d/wifi`)
 - **Bluetooth `usr/bin/blebridge` timeout patch** (4 bytes)
-- **Optional `--enhanced` (off by default)**: Embeds the **OMKit (`om5m2/fw1100` release)** SD-card extension loader in `0x0100` (4 sites, 363 B; `0x0106` stays clean), enabling `LIVEND`, `FILMLOOK`, `CREATPRF`, and the included `WIFI5G.OMX` extension (RAM-only Wi-Fi 5 GHz / 802.11ac VHT80 unlock)
+- **Optional `--enhanced` (off by default)**: Embeds the **OMKit (`om5m2/fw1100` release)** SD-card extension loader in `0x0100` (4 sites, 363 B; `0x0106` stays clean), enabling `LIVEND`, `FILMLOOK`, `CREATPRF`, and the included `WIFI5G.OMX` (RAM-only Wi-Fi 5 GHz / 802.11ac VHT80 unlock) and `SHUTTER.OMX` (RAM-only mechanical sequential up to `10 fps`, ProCap L all-lens, and ProCap pre-shutter up to `32` frames)
 
 ## Real-Hardware Verification Status
 
@@ -24,6 +24,7 @@ Verified on real **OM-5 Mark I (`E144`)** hardware:
 | Accelerometer (`LSM6DS3/L 0x6a`) & Sound (`SOUND.BIN`) | ✅ Working |
 | Wi-Fi (first connect after cold boot, OI.Share control & full-size download) | ✅ Working |
 | Wi-Fi 5 GHz / VHT80 (`WIFI5G.OMX`, E144 only) | ✅ Working (802.11ac / `433.3 Mbps` PHY) |
+| Shutter & ProCap (`SHUTTER.OMX`: mechanical `10 fps` / ProCap L all-lens / `32`-frame pre-shutter + card-removed fallback) | ✅ Working |
 | OMKit loader (`--enhanced`) + `CREATPRF`/`FILMLOOK`/`LIVEND` | ✅ Working (`ND32`/`ND64` and `FILMLOOK` verified on camera) |
 | Bluetooth discovery / pairing / disconnect | ✅ Working |
 
@@ -77,7 +78,7 @@ python3 scripts/build_om5fake2.py --diag
 
 Custom paths: `--e148`, `--e144`, `--ifx-dir`, `--out-dir`.
 
-#### Optional: Build `WIFI5G.OMX` Extension (RAM-Only 5 GHz Unlock)
+#### Optional: Build `WIFI5G.OMX` / `SHUTTER.OMX` Extensions (RAM-Only)
 
 Requires the `mn10300-elf` toolchain, Python 3.10+, and an OMKit source checkout:
 
@@ -86,17 +87,28 @@ make -C extensions/wifi5g \
   OMKIT_DIR=/path/to/omkit \
   TC=/path/to/mn10300/bin/mn10300-elf- \
   PYTHON=python3.13
+
+make -C extensions/shutter \
+  OMKIT_DIR=/path/to/omkit \
+  TC=/path/to/mn10300/bin/mn10300-elf- \
+  PYTHON=python3.13
 ```
 
-Copy the resulting `WIFI5G.OMX` to `OMKIT/EXT/WIFI5G.OMX` on the SD card and add to `OMKIT/OMKIT.INI`:
+Copy the resulting `WIFI5G.OMX` and `SHUTTER.OMX` files to `OMKIT/EXT/` on the SD card and add to `OMKIT/OMKIT.INI`:
 
 ```ini
 [extensions]
 WIFI5G = on
+SHUTTER = on
 
 [WIFI5G]
 ccode = JP
 channel = 36
+
+[SHUTTER]
+mech_fps = 10
+procap_all_lens = 1
+procap_pre = 32
 ```
 
 ### 2. Offline Verification

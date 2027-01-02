@@ -175,7 +175,9 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
 
 ---
 
-## 5. `WIFI5G.OMX` 平台扩展规格
+## 5. 平台扩展规格（OMX）
+
+### 5.1 `WIFI5G.OMX`
 
 源码位于 [extensions/wifi5g/](../extensions/wifi5g/)，通过 OMKit `tools/mkmod.py --ext` 编译为第三方平台扩展：
 
@@ -192,6 +194,28 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
   - `[extensions]` `WIFI5G = on`
   - `[WIFI5G]` `ccode = JP`（2 位 ASCII 字母，默认 `JP`）
   - `[WIFI5G]` `channel = 36`（支持 `0` / `1..13` / `36` / `40` / `44` / `48`，默认 `36`）
+
+### 5.2 `SHUTTER.OMX`
+
+源码位于 [extensions/shutter/](../extensions/shutter/)，通过 OMKit `tools/mkmod.py --ext` 编译为第三方平台扩展：
+
+- **平台标签 / API 级别**：`om5m2 fw1100`，extension API level `1`（`OMX_THIRD_PARTY` 标志置位）
+- **文件大小 / SHA-256（v1.0 release）**：`2,340` B / `c38b42b243f7da5422ba753ee6d42e3129895868fda5cf54740023405c2b1d21`
+- **声明资源（`res/claims.txt`，共 7 处）**：
+  - `word 0x6050fc0c 0x6050c22a` / `word 0x6050fc14 0x0002000c` — `id=428`（机械连拍速度）值数组指针与 `elem_size=2, byte_len`（原厂 `[10..60]` 12 B → 最高 `[10..100]` 20 B）
+  - `word 0x60515508 0x6050d9fc` / `word 0x60515510 0x0002001e` — `id=1191`（ProCap L 预拍张数）值数组指针与 `elem_size=2, byte_len`（原厂 `[0..14]` 30 B → 最高 `[0..32]` 66 B）
+  - `word 0x6051551c 0x6050da1a` / `word 0x60515524 0x0002001e` — `id=1192`（ProCap H 预拍张数）值数组指针与 `elem_size=2, byte_len`（原厂 `[0..14]` 30 B → 最高 `[0..32]` 66 B）
+  - `jump 0x60d07227 08 fa 25 d8 02 f0 f1` — ProCap L 镜头白名单检查 `clr d2; mov (728,a1),a1; calls (a1)`，返回 `0x60d0722e` 并置 `d0 = 1`（`hookcheck.py rc=0`，7 B 位于单一 16 B icache line `0x60d07220..0x60d0722f`）
+  - `memory 8192`
+- **运行时行为**：
+  - `0x602c4b04..0x602c4b22` 在 `target_fps >= 90` 或 `0`（最大值 `100`，来自 `0x602c6201`）时自动将 `burst_mode` 从 `1`（Seq L）升至 `2`（Seq H）；
+  - `hook_commit()` 后若启用 `procap_all_lens`，尾调用 `0x60d07213` 立即刷新 `id=1432`（`MODE_ZERO_TIME_LAG_ENABLED_LENS`）；
+  - `zero_time_buffering_queue`（`0x620d0d80`）分配 `33` 槽，`0x602b894f` 每帧经 `0x602bc5e0()` 动态按可用 DRAM 图像缓存钳位。
+- **`OMKIT.INI` 配置键**：
+  - `[extensions]` `SHUTTER = on`
+  - `[SHUTTER]` `mech_fps = 10`（`6..10`，越界自动钳位）
+  - `[SHUTTER]` `procap_all_lens = 1`（`0` | `1`）
+  - `[SHUTTER]` `procap_pre = 32`（`14..32`，越界自动钳位）
 
 ---
 
