@@ -5,7 +5,7 @@
  *   - Wi-Fi 5 GHz / 802.11ac VHT80: wifi_5ghz, wifi_country, wifi_channel
  *   - Shutter & ProCap:             shutter_mech_fps, procap_all_lenses, procap_pre_frames
  *   - Flash & Focus Stacking:       flash_xsync_320, flash_comp_5ev, focus_stack_all_lenses,
- *                                   flash_fllm3_power (default off; for older base builds)
+ *                                   flash_fllm3_power (default off; built into base firmware)
  *
  * Note: Focus Stacking 15 shots (id=1495) is intentionally NOT unlocked because E148 compiled
  * 8-slot BSS tables (0x62151fc4/0x62151fcc) right before total_shots (0x62151fdc).

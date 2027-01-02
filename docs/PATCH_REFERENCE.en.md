@@ -176,7 +176,7 @@ Full byte sequences are defined in `OMKIT_LOADER_PATCHES` in [scripts/build_om5f
 
 ### 4.5 `usr/bin/wl_test` & `usr/bin/isc_olnet` (Unmodified Stock)
 
-`--enhanced` no longer modifies the `0x0106` SquashFS. The offline verifier asserts:
+`--enhanced` does not modify the `0x0106` SquashFS. The offline verifier asserts:
 
 - `/usr/bin/wl_test.orig` does not exist;
 - `/usr/bin/wl_test` is the stock ELF (SHA-256 `0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b`);
@@ -188,7 +188,7 @@ Full byte sequences are defined in `OMKIT_LOADER_PATCHES` in [scripts/build_om5f
 
 ### 5.1 `SUPEROM5.OMX`
 
-Source lives in [extensions/superom5/](../extensions/superom5/), consolidating the Wi-Fi 5 GHz, Shutter/ProCap, and Flash/Focus Stacking RAM-only unlocks into one third-party platform extension built via OMKit's `tools/mkmod.py --ext`:
+Source lives in [extensions/superom5/](../extensions/superom5/), providing the Wi-Fi 5 GHz, Shutter/ProCap, and Flash/Focus Stacking RAM-only unlocks in one third-party platform extension built via OMKit's `tools/mkmod.py --ext`:
 
 - **Platform tag / API level**: `om5m2 fw1100`, extension API level `1` (`OMX_THIRD_PARTY` set)
 - **Artifact size / SHA-256 (v1.0 release)**: `6,292` B (`image 5,400`, `bss 1,176`, `res 452`, `relocs 81`, `firmware calls 5`) / `4353507e27a877ac4b906d8a53da12939c9f3c023be92cd506d9cffbd6f92cbb`
@@ -226,7 +226,7 @@ Source lives in [extensions/superom5/](../extensions/superom5/), consolidating t
   | `procap_pre_frames` | `14..32` | `32` | ProCap L/H pre-shutter frames (clamped) |
   | `flash_xsync_320` | `on` \| `off` | `on` | 1/320 s mechanical X-Sync |
   | `flash_comp_5ev` | `on` \| `off` | `on` | ±5.0 EV flash exposure compensation |
-  | `flash_fllm3_power` | `on` \| `off` | `off` | FL-LM3 hot-shoe power GPIO restore for older base builds (unneeded on latest) |
+  | `flash_fllm3_power` | `on` \| `off` | `off` | Runtime FL-LM3 hot-shoe power GPIO restore (built into base firmware; default off) |
   | `focus_stack_all_lenses` | `on` \| `off` | `on` | Focus Stacking all-lens (8 shots) |
 
 ---

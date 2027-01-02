@@ -176,7 +176,7 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
 
 ### 4.5 `usr/bin/wl_test` 与 `usr/bin/isc_olnet`（保持原厂未修改）
 
-`--enhanced` 已不再修改 `0x0106` SquashFS；离线校验器强制确认：
+`--enhanced` 不修改 `0x0106` SquashFS；离线校验器强制确认：
 
 - 不存在 `/usr/bin/wl_test.orig`；
 - `/usr/bin/wl_test` 为原厂 ELF（SHA-256 `0536ab417a91bb600aa92f0b1852e16ad8ce7b7139fe473c3e4b320f76d0b19b`）；
@@ -188,7 +188,7 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
 
 ### 5.1 `SUPEROM5.OMX`
 
-源码位于 [extensions/superom5/](../extensions/superom5/)，整合原 Wi-Fi 5 GHz、快门/ProCap 与闪光/景深合成三组纯 RAM 扩展，通过 OMKit `tools/mkmod.py --ext` 编译为单个第三方平台扩展：
+源码位于 [extensions/superom5/](../extensions/superom5/)，提供 Wi-Fi 5 GHz、快门/ProCap 与闪光/景深合成纯 RAM 扩展，通过 OMKit `tools/mkmod.py --ext` 编译为单个第三方平台扩展：
 
 - **平台标签 / API 级别**：`om5m2 fw1100`，extension API level `1`（`OMX_THIRD_PARTY` 置位）
 - **产物大小 / SHA-256（v1.0 release）**：`6,292` B（`image 5,400`、`bss 1,176`、`res 452`、`relocs 81`、`firmware calls 5`）/ `4353507e27a877ac4b906d8a53da12939c9f3c023be92cd506d9cffbd6f92cbb`
@@ -226,7 +226,7 @@ I2C ch 12（400 kHz）：`TCA6408A`（8-bit `0x40`，`0x00..0x03`）→ `BU18508
   | `procap_pre_frames` | `14..32` | `32` | ProCap L/H 预拍张数（越界钳位） |
   | `flash_xsync_320` | `on` \| `off` | `on` | 1/320 s 机械 X-Sync |
   | `flash_comp_5ev` | `on` \| `off` | `on` | ±5.0 EV 闪光曝光补偿 |
-  | `flash_fllm3_power` | `on` \| `off` | `off` | 旧底包 FL-LM3 热靴供电 GPIO 恢复（新版底包无需开启） |
+  | `flash_fllm3_power` | `on` \| `off` | `off` | 运行时恢复 FL-LM3 热靴供电 GPIO（底包已内置，默认关闭） |
   | `focus_stack_all_lenses` | `on` \| `off` | `on` | 景深合成全镜头（8 张） |
 
 ---

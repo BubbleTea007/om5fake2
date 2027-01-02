@@ -161,7 +161,7 @@ procap_pre_frames = 32
 ; Flash & Focus Stacking
 flash_xsync_320 = on
 flash_comp_5ev = on
-flash_fllm3_power = off     ; off by default (built into latest base firmware; set on for older builds)
+flash_fllm3_power = off     ; off by default (FL-LM3 is built into base firmware)
 focus_stack_all_lenses = on
 ```
 
@@ -175,7 +175,7 @@ focus_stack_all_lenses = on
 | `procap_pre_frames` | `14..32` | `32` | ProCap L/H pre-shutter frame cap (underlying queue holds 33 slots); `14` stays stock, out-of-range values are clamped |
 | `flash_xsync_320` | `on` \| `off` | `on` | Raises mechanical flash X-Sync ceiling from `1/250 s` to `1/320 s` and adds menu labels (RC wireless mode stays `1/250 s`) |
 | `flash_comp_5ev` | `on` \| `off` | `on` | Widens flash exposure compensation from `±3.0 EV` to `±5.0 EV` across 1/3, 1/2, and 1 EV steps and the UI guide table |
-| `flash_fllm3_power` | `on` \| `off` | `off` | Legacy base compatibility: restores FL-LM3 hot-shoe power pins (`pin 103/104`) to output mode at boot; automatically skips with no writes if already configured (keep `off` on latest base firmware) |
+| `flash_fllm3_power` | `on` \| `off` | `off` | Built into base firmware (keep `off`); set `on` only on firmware without the `pin 103/104` boot-table patch (skips writes if already configured) |
 | `focus_stack_all_lenses` | `on` \| `off` | `on` | Removes the Focus Stacking (8-shot) lens whitelist for all electronic MFT lenses (no-lens/dumb lenses stay disabled) |
 
 > All boolean keys use OMKit's `cfg_bool`, accepting `on`/`off`, `yes`/`no`, `true`/`false`, or `1`/`0`. Setting every key to its stock value installs zero hooks.

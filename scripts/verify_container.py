@@ -104,7 +104,7 @@ def verify_0106(body: bytes, unsquashfs: str, expect_clean: bool | None):
             assert meta[pth]["ftype"] == "-" and meta[pth]["mode"] == 0o755, f"Bad mode at {pth}: {meta[pth]}"
 
         assert "/usr/bin/wl_test.orig" not in meta, (
-            "Unexpected /usr/bin/wl_test.orig in 0x0106 (5 GHz belongs in OMKIT/EXT/WIFI5G.OMX, not Flash)"
+            "Unexpected /usr/bin/wl_test.orig in 0x0106 (5 GHz belongs in OMKIT/EXT/SUPEROM5.OMX, not Flash)"
         )
 
         hcd_link = meta[f"/lib/firmware/{b.HCD_E148_NAME}"]

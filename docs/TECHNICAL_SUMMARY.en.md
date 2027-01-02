@@ -67,17 +67,16 @@ For exact addresses, offsets, patch bytes, SquashFS parameters, and SHA-256 chec
 
 ### 2.7 FL-LM3 Hot-Shoe Power GPIO Direction Restore
 - **Problem**: Official specs list the **FL-LM3** body-powered flash as incompatible with OM-5 Mark II because Mark II removed the hot-shoe power circuitry. However, firmware comparison shows `E148` retains the entire `STBD` / `EXTCOM` (`PER_SIO ch11`) driver, `charge_type == 2` charging state machine, and identical GPIO mapping (`190=EXFLCNDS`, `103=PWCNTEXFL`, `104=EXFLCH`), with no new model-code rejection.
-- **Root cause & rationale**: In its 211-pin boot table (`0x60027a6c`), `E148` changed `pin 103` (`PER_GIO_PWCNTEXFL`) and `pin 104` (`PER_GIO_EXFLCH`) from `E144`'s `0x00001100` (GPIO output enabled, bit 12) to `0x00000100` (input). At runtime, `stb_gio_set()` calls `PER_GIO_Write`, which only writes the data register (`+0`) and never updates direction (`+4`). Restoring `0x00001100` in the boot table enables FL-LM3 natively on `E144` hardware from boot without requiring an SD-card extension (pre-verified on real hardware via a `FLLM3.OMX` prototype confirming `0x00000100 → 0x00001100`).
+- **Root cause & rationale**: In its 211-pin boot table (`0x60027a6c`), `E148` changed `pin 103` (`PER_GIO_PWCNTEXFL`) and `pin 104` (`PER_GIO_EXFLCH`) from `E144`'s `0x00001100` (GPIO output enabled, bit 12) to `0x00000100` (input). At runtime, `stb_gio_set()` calls `PER_GIO_Write`, which only writes the data register (`+0`) and never updates direction (`+4`). Restoring `0x00001100` in the boot table enables FL-LM3 natively on `E144` hardware from boot without requiring an SD-card extension.
 
 ---
 
 ## 3. Optional Enhancement (`--enhanced`): OMKit Loader & `SUPEROM5.OMX`
 
-> Off by default; active only with `--enhanced`, leaving minimal-diff default builds unchanged. All RAM-only unlocks are consolidated into a single **`SUPEROM5.OMX`** extension controlled by individual switches under `[SUPEROM5]` in `OMKIT.INI`; setting all switches to stock values installs zero hooks.
+> Off by default; active only with `--enhanced`, leaving minimal-diff default builds unchanged. All RAM-only unlocks are provided by a single **`SUPEROM5.OMX`** extension controlled by individual switches under `[SUPEROM5]` in `OMKIT.INI`; setting all switches to stock values installs zero hooks.
 
 - **Why `--enhanced` targets OMKit instead of patching `0x0106` in Flash**:
-  - The earlier approach replaced `/usr/bin/wl_test` and patched `/usr/bin/isc_olnet` inside the `0x0106` SquashFS, increasing Flash divergence and making country/channel settings harder to toggle.
-  - Embedding only the **OMKit (`om5m2/fw1100` release)** SD-card extension loader in uncompressed `0x0100` keeps `0x0106` completely stock. Removing the SD card or disabling the extension restores clean `om5fake2` with zero extra Flash risk.
+  - Embedding only the **OMKit (`om5m2/fw1100` release)** SD-card extension loader in uncompressed `0x0100` keeps `0x0106` completely stock and makes every unlock toggleable in `OMKIT.INI`. Removing the SD card or disabling the extension restores clean `om5fake2` with zero extra Flash risk.
   - Audit confirms **zero overlap and zero conflict** between `om5fake2`'s 39 hardware-adaptation patches and OMKit's 30 fingerprints, 4 loader sites, and 80 runtime hook/data spans. `DSP` and `KEY_OK`/`KEY_INFO` match `om5m2`, and `CP` defaults to exposure compensation (`+/-`) on `E144`, enabling `LIVEND` (up to ND64), `FILMLOOK`, and `CREATPRF` out of the box.
 
 - **Wi-Fi 5 GHz / 802.11ac VHT80 (`wifi_5ghz` / `wifi_country` / `wifi_channel`)**:
@@ -103,7 +102,7 @@ For exact addresses, offsets, patch bytes, SquashFS parameters, and SHA-256 chec
   - **`±5.0 EV` flash exposure compensation (`id=17`)**: Widens the STBD metering clamp (`-768..+768` → `-1280..+1280`), extends the `1/3`, `1/2`, and `1 EV` descriptors, and rebuilds the 41-entry UI guide table.
   - **Focus Stacking all-lens (`id=1355`)**: Runs the stock lens query at `0x60d07183`, clears the rejection flag when an electronic MFT lens is mounted (`*(u8*)0xa26d98be == 1`), leaves no-lens/dumb-lens behavior unchanged, and refreshes `id=1355` once on boot.
   - **Focus Stacking 15 shots (`id=1495`) omitted**: `E148` compiled fixed 8-slot BSS tables (`order_table[8]`, `focus_pos_table[8]`) immediately before `total_shots`, with only a 6-entry `N=3..8` split table at `0x607d5459`; forcing 15 shots from a plugin would corrupt BSS and crash.
-  - **Optional FL-LM3 compatibility switch (`flash_fllm3_power`, default `off`)**: Latest base firmware already restores `pin 103/104` output enable in the boot table, so this switch defaults to off; it remains available via guarded direct MMIO (no-op when already configured) for older `om5fake2` builds that have not been reflashed.
+  - **Optional FL-LM3 runtime fallback (`flash_fllm3_power`, default `off`)**: Base firmware already restores `pin 103/104` output enable in the boot table, so this defaults to `off`; the guarded MMIO path skips all writes when pins are already configured.
 
 - **Known limits**:
   - Supported non-DFS 5 GHz channels are `36/40/44/48` (shared 80 MHz `seg0=42` block) with default country code `JP`; regulatory rules vary by region and can be changed in `OMKIT.INI` (or set `wifi_channel = 0` for stock auto).

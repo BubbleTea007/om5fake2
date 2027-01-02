@@ -161,7 +161,7 @@ procap_pre_frames = 32
 ; 闪光灯与景深合成
 flash_xsync_320 = on
 flash_comp_5ev = on
-flash_fllm3_power = off     ; 默认关闭（新版底包已内置 FL-LM3 支持；旧底包可设为 on）
+flash_fllm3_power = off     ; 默认关闭（底包已原生支持 FL-LM3）
 focus_stack_all_lenses = on
 ```
 
@@ -175,7 +175,7 @@ focus_stack_all_lenses = on
 | `procap_pre_frames` | `14..32` | `32` | 调整 ProCap L/H 预拍张数上限（底层队列共 33 槽）；设 `14` 保持原厂，越界自动钳位 |
 | `flash_xsync_320` | `on` \| `off` | `on` | 将机械快门最高闪光同步速度从 `1/250 s` 提到 `1/320 s` 并补全菜单显示（RC 无线模式仍保持 `1/250 s`） |
 | `flash_comp_5ev` | `on` \| `off` | `on` | 将闪光曝光补偿范围从 `±3.0 EV` 放宽到 `±5.0 EV`（覆盖 1/3、1/2、1 EV 步进与引导表） |
-| `flash_fllm3_power` | `on` \| `off` | `off` | 旧版底包兼容：启动时将 FL-LM3 热靴供电引脚（`pin 103/104`）恢复为输出态；若寄存器已是目标值则自动跳过不做任何写入（新版底包已内置，保持 `off` 即可） |
+| `flash_fllm3_power` | `on` \| `off` | `off` | 底包已原生支持 FL-LM3 热靴供电，保持 `off` 即可；若用于未包含该启动表补丁的固件可设为 `on`（寄存器已是目标值时自动跳过） |
 | `focus_stack_all_lenses` | `on` \| `off` | `on` | 解除景深合成（8 张）的镜头白名单限制，所有电子 MFT 镜头可用（无镜头/哑镜头保持原厂禁用） |
 
 > 全部布尔项使用 OMKit 原生 `cfg_bool` 解析，同时支持 `on`/`off`、`yes`/`no`、`true`/`false`、`1`/`0`。将所有项设为原厂值（`wifi_5ghz = off`、`shutter_mech_fps = 6`、`procap_all_lenses = off`、`procap_pre_frames = 14`、`flash_xsync_320 = off`、`flash_comp_5ev = off`、`flash_fllm3_power = off`、`focus_stack_all_lenses = off`）时不安装任何 hook。
