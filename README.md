@@ -64,7 +64,7 @@ om5fake2/
 | `cyfmac43455-sdio.bin` | [Infineon/ifx-linux-firmware@release-v5.15.58-2023_0901](https://github.com/Infineon/ifx-linux-firmware/blob/release-v5.15.58-2023_0901/firmware/cyfmac43455-sdio.bin) | `d608f866582519c0a28d86db43040f4f1b98dd1d153e72e9752586546b4a36c3` |
 | `cyfmac43455-sdio.clm_blob` | [Infineon/ifx-linux-firmware@release-v5.15.58-2023_0901](https://github.com/Infineon/ifx-linux-firmware/blob/release-v5.15.58-2023_0901/firmware/cyfmac43455-sdio.clm_blob) | `c45b8bca36686d00e816bb8983fe6b4c054952dfcca117ba3adb6056a7d8b577` |
 
-> `cyfmac43455-sdio.txt`（射频校准）和 `BCM4345C0_003.001.025.0144.0266.hcd`（蓝牙固件）会在构建时自动从 `E144` 官方固件提取，无需手动准备。也可通过 `--e148` / `--e144` / `--ifx-dir` / `--out-dir` 指定自定义路径。
+> `cyfmac43455-sdio.txt`（射频校准）和 `BCM4345C0_003.001.025.0144.0266.hcd`（蓝牙固件）会在构建时自动从 `E144` 官方固件提取，无需手动准备。
 
 ### 第 2 步：构建并离线校验
 

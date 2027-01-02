@@ -64,7 +64,7 @@ om5fake2/
 | `cyfmac43455-sdio.bin` | [Infineon/ifx-linux-firmware@release-v5.15.58-2023_0901](https://github.com/Infineon/ifx-linux-firmware/blob/release-v5.15.58-2023_0901/firmware/cyfmac43455-sdio.bin) | `d608f866582519c0a28d86db43040f4f1b98dd1d153e72e9752586546b4a36c3` |
 | `cyfmac43455-sdio.clm_blob` | [Infineon/ifx-linux-firmware@release-v5.15.58-2023_0901](https://github.com/Infineon/ifx-linux-firmware/blob/release-v5.15.58-2023_0901/firmware/cyfmac43455-sdio.clm_blob) | `c45b8bca36686d00e816bb8983fe6b4c054952dfcca117ba3adb6056a7d8b577` |
 
-> `cyfmac43455-sdio.txt` (RF calibration) and `BCM4345C0_003.001.025.0144.0266.hcd` (BT firmware) are automatically extracted from the stock `E144` firmware during build. Override default paths with `--e148`, `--e144`, `--ifx-dir`, and `--out-dir`.
+> `cyfmac43455-sdio.txt` (RF calibration) and `BCM4345C0_003.001.025.0144.0266.hcd` (BT firmware) are automatically extracted from the stock `E144` firmware during build.
 
 ### Step 2: Build & offline verify
 

@@ -25,6 +25,9 @@ import tempfile
 import zlib
 from pathlib import Path
 
+# Repository root (paths for inputs and outputs are fixed relative to repo root)
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 # Expected SHA-256 hashes of supported stock inputs
 EXPECTED_SHA256 = {
     "e148": "9de5d77e1d290fa2ed4ebc7d75cee0ed490befbc89566722467d1d421d66d637",
@@ -827,10 +830,6 @@ def main():
     parser = argparse.ArgumentParser(
         description="Build minimal-diff OM-5 Mk2 (E148 v1.1) -> OM-5 Mk1 (E144) firmware."
     )
-    parser.add_argument("--e148", default="./firmware/OLY_E_148_1100_0000_0000.BIN", help="Path to stock E148 v1.1 .BIN")
-    parser.add_argument("--e144", default="./firmware/OLY_E_144_1200_0000_0000.BIN", help="Path to stock E144 v1.2 .BIN")
-    parser.add_argument("--ifx-dir", default="./third_party/ifx_v5.15.58_2023_0901", help="Dir with Infineon cyfmac43455-sdio.{bin,clm_blob}")
-    parser.add_argument("--out-dir", default="./build", help="Output directory")
     parser.add_argument("--unsquashfs", default=None, help="Explicit path to unsquashfs")
     parser.add_argument("--mksquashfs", default=None, help="Explicit path to mksquashfs")
     parser.add_argument(
@@ -866,7 +865,7 @@ def main():
         action="store_true",
         help=(
             "Embed the OMKit (om5m2/fw1100 release) SD-card loader hook in 0x0100 "
-            "(4 uncompressed sites, 363 B total). Keeps 0x0106 SquashFS 100% clean. "
+            "(4 uncompressed sites, 363 B total). Keeps 0x0106 SquashFS 100%% clean. "
             "Pairs with SD-card OMKIT/ bundle + OMKIT/EXT/SUPEROM5.OMX for RAM-only "
             "unlocks and OMKit modules (CREATPRF, FILMLOOK, LIVEND). Off by default."
         ),
@@ -876,10 +875,10 @@ def main():
     if args.enhanced and args.only_0106:
         sys.exit("ERROR: --enhanced patches 0x0100 (OMKit loader) and cannot be combined with --only-0106")
 
-    e148_path = Path(args.e148)
-    e144_path = Path(args.e144)
-    ifx_dir = Path(args.ifx_dir)
-    out_dir = Path(args.out_dir)
+    e148_path = REPO_ROOT / "firmware" / "OLY_E_148_1100_0000_0000.BIN"
+    e144_path = REPO_ROOT / "firmware" / "OLY_E_144_1200_0000_0000.BIN"
+    ifx_dir = REPO_ROOT / "third_party" / "ifx_v5.15.58_2023_0901"
+    out_dir = REPO_ROOT / "build"
     unpacked_dir = out_dir / "unpacked"
 
     if not e148_path.is_file():
